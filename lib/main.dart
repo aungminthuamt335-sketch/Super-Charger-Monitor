@@ -29,6 +29,8 @@ class SuperChargerMonitorApp extends StatelessWidget {
   }
 }
 
+enum AppLang { my, en }
+
 class TelemetrySample {
   final DateTime time;
   final double percentage;
@@ -85,16 +87,51 @@ class ChargeSessionRecord {
 }
 
 enum PowerQualityLevel {
-  excellent('Excellent', 'ဓာတ်အားအလွန်တည်ငြိမ်ပြီး အပူချိန်ပုံမှန်ဖြစ်သည်။', Color(0xFF00E676)),
-  stable('Stable', 'ဗို့အားနှင့် အားဝင်နှုန်း ပုံမှန်တည်ငြိမ်သည်။', Color(0xFF29B6F6)),
-  fluctuating('Fluctuating', 'အားဝင်နှုန်း သို့မဟုတ် ဗို့အား အနည်းငယ်မတည်ငြိမ်ပါ။', Color(0xFFFFCA28)),
-  warning('Unstable / Heat Warning', 'ဗို့အားကျဆင်းမှု၊ မတည်ငြိမ်မှု သို့မဟုတ် အပူချိန်မြင့်တက်မှု ရှိနေသည်။', Color(0xFFFF5252));
+  excellent(
+    Color(0xFF00E676),
+    'Excellent',
+    'အလွန်ကောင်းမွန်',
+    'Stable power and normal battery temperature.',
+    'ဓာတ်အားအလွန်တည်ငြိမ်ပြီး အပူချိန်ပုံမှန်ဖြစ်သည်။',
+  ),
+  stable(
+    Color(0xFF29B6F6),
+    'Stable',
+    'တည်ငြိမ်',
+    'Voltage and charging current are steady.',
+    'ဗို့အားနှင့် အားဝင်နှုန်း ပုံမှန်တည်ငြိမ်သည်။',
+  ),
+  fluctuating(
+    Color(0xFFFFCA28),
+    'Fluctuating',
+    'အတက်အကျရှိနေ',
+    'Minor fluctuations in charging current or voltage.',
+    'အားဝင်နှုန်း သို့မဟုတ် ဗို့အား အနည်းငယ်မတည်ငြိမ်ပါ။',
+  ),
+  warning(
+    Color(0xFFFF5252),
+    'Unstable / Heat Warning',
+    'သတိပြုရန် / အပူများ',
+    'Voltage drop, instability, or elevated battery temperature detected.',
+    'ဗို့အားကျဆင်းမှု၊ မတည်ငြိမ်မှု သို့မဟုတ် အပူချိန်မြင့်တက်မှု ရှိနေသည်။',
+  );
 
-  final String label;
-  final String description;
   final Color color;
+  final String enLabel;
+  final String myLabel;
+  final String enDesc;
+  final String myDesc;
 
-  const PowerQualityLevel(this.label, this.description, this.color);
+  const PowerQualityLevel(
+    this.color,
+    this.enLabel,
+    this.myLabel,
+    this.enDesc,
+    this.myDesc,
+  );
+
+  String label(AppLang lang) => lang == AppLang.my ? myLabel : enLabel;
+  String desc(AppLang lang) => lang == AppLang.my ? myDesc : enDesc;
 }
 
 class ThermalStateInfo {
@@ -124,8 +161,11 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
   final List<ChargeSessionRecord> _sessions = [];
   ChargeSessionRecord? _activeSession;
 
+  AppLang _lang = AppLang.my;
   double _batteryCapacityMah = 5000.0;
   String? _lastError;
+
+  String _t(String myText, String enText) => _lang == AppLang.my ? myText : enText;
 
   @override
   void initState() {
@@ -146,7 +186,9 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
       if (raw == null || !mounted) return;
 
       final sample = TelemetrySample(
-        time: DateTime.fromMillisecondsSinceEpoch((raw['timestampMs'] as int?) ?? DateTime.now().millisecondsSinceEpoch),
+        time: DateTime.fromMillisecondsSinceEpoch(
+          (raw['timestampMs'] as int?) ?? DateTime.now().millisecondsSinceEpoch,
+        ),
         percentage: ((raw['percentage'] as num?) ?? 0).toDouble(),
         voltageMv: ((raw['voltageMv'] as num?) ?? 0).toInt(),
         currentMa: ((raw['currentMa'] as num?) ?? 0).toDouble(),
@@ -194,43 +236,85 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
     }
   }
 
+  String _formatStatus(String rawStatus) {
+    if (_lang == AppLang.en) return rawStatus;
+    switch (rawStatus) {
+      case 'Charging':
+        return 'အားသွင်းနေသည်';
+      case 'Full':
+        return 'အားပြည့်ပြီ';
+      case 'Discharging':
+        return 'အားကုန်နေသည်';
+      case 'Not Charging':
+        return 'အားမသွင်းပါ';
+      default:
+        return 'မသိရှိပါ';
+    }
+  }
+
+  String _formatSource(String rawSource) {
+    if (_lang == AppLang.en) return rawSource;
+    switch (rawSource) {
+      case 'AC Adapter':
+        return 'ပလပ် / ချာဂျာ';
+      case 'USB Port':
+        return 'USB ပေါက်';
+      case 'Wireless':
+        return 'ကြိုးမဲ့အားသွင်း';
+      default:
+        return 'ဖြုတ်ထားသည်';
+    }
+  }
+
   ThermalStateInfo _classifyTemperature(double tempC) {
     if (tempC < 20.0) {
-      return const ThermalStateInfo(
-        label: 'Cool',
-        detail: 'ဘက်ထရီအေးမြနေသည်။ အေးလွန်းပါက fast charge နှေးနိုင်သည်။',
-        color: Color(0xFF40C4FF),
+      return ThermalStateInfo(
+        label: _t('အေးမြ', 'Cool'),
+        detail: _t(
+          'ဘက်ထရီအေးမြနေသည်။ အေးလွန်းပါက fast charge အနည်းငယ်နှေးနိုင်သည်။',
+          'Battery is cool. Very low temperatures may slow fast charging.',
+        ),
+        color: const Color(0xFF40C4FF),
       );
     }
     if (tempC <= 37.5) {
-      return const ThermalStateInfo(
-        label: 'Normal',
-        detail: 'ဘက်ထရီအပူချိန် ပုံမှန်ကောင်းမွန်သော အခြေအနေ ဖြစ်သည်။',
-        color: Color(0xFF00E676),
+      return ThermalStateInfo(
+        label: _t('ပုံမှန်', 'Normal'),
+        detail: _t(
+          'ဘက်ထရီအပူချိန် ပုံမှန်ကောင်းမွန်သော အခြေအနေ ဖြစ်သည်။',
+          'Battery temperature is in a normal, healthy range.',
+        ),
+        color: const Color(0xFF00E676),
       );
     }
     if (tempC <= 42.5) {
-      return const ThermalStateInfo(
-        label: 'Warm',
-        detail: 'အားသွင်းစဉ် အနည်းငယ်နွေးလာသည်။ ဖုန်း cover ဖြုတ်ထားနိုင်သည်။',
-        color: Color(0xFFFFCA28),
+      return ThermalStateInfo(
+        label: _t('နွေးနေသည်', 'Warm'),
+        detail: _t(
+          'အားသွင်းစဉ် အနည်းငယ်နွေးလာသည်။ ဖုန်း cover ဖြုတ်ထားနိုင်သည်။',
+          'Battery is getting warm while charging. Removing the case can help.',
+        ),
+        color: const Color(0xFFFFCA28),
       );
     }
-    return const ThermalStateInfo(
-      label: 'High Heat',
-      detail: 'အပူချိန်မြင့်နေသည်။ အားသွင်းနှုန်း လျှော့ချနိုင်ပြီး ဂရုပြုပါ။',
-      color: Color(0xFFFF5252),
+    return ThermalStateInfo(
+      label: _t('အပူလွန်ကဲ', 'High Heat'),
+      detail: _t(
+        'အပူချိန်မြင့်နေသည်။ အားသွင်းနှုန်း လျှော့ချနိုင်ပြီး သတိပြုပါ။',
+        'High temperature detected. Charging speed may throttle.',
+      ),
+      color: const Color(0xFFFF5252),
     );
   }
 
   String _classifySpeed(TelemetrySample s) {
-    if (!s.isCharging) return 'Discharging / Idle';
+    if (!s.isCharging) return _t('အသုံးပြုနေဆဲ / ရပ်နား', 'Discharging / Idle');
     final w = s.powerW;
-    if (w >= 45.0) return 'Ultra / Super Fast';
-    if (w >= 25.0) return 'Turbo Fast Charge';
-    if (w >= 12.0) return 'Fast Charge';
-    if (w >= 4.5) return 'Standard Charge';
-    return 'Trickle / Slow Charge';
+    if (w >= 45.0) return _t('အလွန်မြန် (Ultra Fast)', 'Ultra / Super Fast');
+    if (w >= 25.0) return _t('တာဘိုမြန်နှုန်း (Turbo Fast)', 'Turbo Fast Charge');
+    if (w >= 12.0) return _t('အမြန်သွင်း (Fast Charge)', 'Fast Charge');
+    if (w >= 4.5) return _t('ပုံမှန်သွင်း (Standard)', 'Standard Charge');
+    return _t('ဖြည်းဖြည်းသွင်း (Slow)', 'Trickle / Slow Charge');
   }
 
   PowerQualityLevel _evaluatePowerQuality() {
@@ -270,7 +354,7 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
 
   String _estimateTimeToFull(TelemetrySample s) {
     if (!s.isCharging) return '--:--';
-    if (s.percentage >= 99.5) return '00:00 (Full)';
+    if (s.percentage >= 99.5) return _t('00:00 (ပြည့်ပြီ)', '00:00 (Full)');
 
     final remainingFraction = max(0.0, (100.0 - s.percentage) / 100.0);
     final remainingMah = remainingFraction * _batteryCapacityMah;
@@ -289,17 +373,20 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
     final result = await showDialog<double>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Battery Capacity (mAh)'),
+        title: Text(_t('ဘက်ထရီ ပမာဏ (mAh)', 'Battery Capacity (mAh)')),
         content: TextField(
           controller: controller,
           keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Nominal Capacity (e.g. 5000)',
+          decoration: InputDecoration(
+            labelText: _t('ပုံမှန်ပမာဏ (ဥပမာ 5000)', 'Nominal Capacity (e.g. 5000)'),
             suffixText: 'mAh',
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(_t('မလုပ်တော့ပါ', 'Cancel')),
+          ),
           FilledButton(
             onPressed: () {
               final val = double.tryParse(controller.text.trim());
@@ -307,7 +394,7 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
                 Navigator.pop(ctx, val);
               }
             },
-            child: const Text('Save'),
+            child: Text(_t('သိမ်းမည်', 'Save')),
           ),
         ],
       ),
@@ -324,11 +411,22 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Super Charger Monitor'),
+        title: Text(_t('Super Charger Monitor', 'Super Charger Monitor')),
         actions: [
+          TextButton(
+            onPressed: () {
+              setState(() {
+                _lang = _lang == AppLang.my ? AppLang.en : AppLang.my;
+              });
+            },
+            child: Text(
+              _lang == AppLang.my ? 'EN' : 'မြန်မာ',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.battery_charging_full),
-            tooltip: 'Set Battery mAh',
+            tooltip: _t('ဘက်ထရီ mAh သတ်မှတ်ရန်', 'Set Battery mAh'),
             onPressed: _editCapacityDialog,
           ),
         ],
@@ -336,7 +434,7 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
       body: latest == null
           ? Center(
               child: Text(
-                _lastError ?? 'Reading battery telemetry...',
+                _lastError ?? _t('ဘက်ထရီ အချက်အလက် ဖတ်နေသည်...', 'Reading battery telemetry...'),
                 textAlign: TextAlign.center,
               ),
             )
@@ -361,6 +459,8 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
     final speedLabel = _classifySpeed(s);
     final eta = _estimateTimeToFull(s);
     final thermal = _classifyTemperature(s.temperatureC);
+    final statusText = _formatStatus(s.status);
+    final sourceText = _formatSource(s.source);
 
     return Card(
       child: Padding(
@@ -372,22 +472,22 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  '${s.percentage.toStringAsFixed(0)}%  •  ${s.status}',
+                  '${s.percentage.toStringAsFixed(0)}%  •  $statusText',
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
                 ),
                 Chip(
                   avatar: Icon(Icons.bolt, color: quality.color, size: 18),
-                  label: Text(quality.label),
+                  label: Text(quality.label(_lang)),
                 ),
               ],
             ),
             const SizedBox(height: 8),
-            Text('Source: ${s.source}  |  Speed: $speedLabel'),
-            Text('Battery Temp: ${s.temperatureC.toStringAsFixed(1)} °C (${thermal.label})'),
-            Text('Estimated Time to Full: $eta  (Cap: ${_batteryCapacityMah.toStringAsFixed(0)} mAh)'),
+            Text('${_t('အရင်းအမြစ်', 'Source')}: $sourceText  |  ${_t('နှုန်း', 'Speed')}: $speedLabel'),
+            Text('${_t('ဘက်ထရီ အပူချိန်', 'Battery Temp')}: ${s.temperatureC.toStringAsFixed(1)} °C (${thermal.label})'),
+            Text('${_t('အားပြည့်ခန့်မှန်းချိန်', 'ETA to Full')}: $eta  (${_t('ပမာဏ', 'Cap')}: ${_batteryCapacityMah.toStringAsFixed(0)} mAh)'),
             const SizedBox(height: 8),
             Text(
-              'Power Quality: ${quality.description}',
+              '${_t('ဓာတ်အား အရည်အသွေး', 'Power Quality')}: ${quality.desc(_lang)}',
               style: TextStyle(color: quality.color, fontWeight: FontWeight.w500),
             ),
           ],
@@ -408,11 +508,26 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
       crossAxisSpacing: 10,
       childAspectRatio: 1.55,
       children: [
-        _metricTile('Power Flow', '$sign${powerSignedW.toStringAsFixed(2)} W', 'V × A live rate', Icons.flash_on),
-        _metricTile('Current', '${s.currentMa >= 0 ? '+' : ''}${s.currentMa.toStringAsFixed(0)} mA', '${s.currentA.toStringAsFixed(2)} A', Icons.speed),
-        _metricTile('Voltage', '${s.voltageMv} mV', '${s.voltageV.toStringAsFixed(2)} V', Icons.electrical_services),
         _metricTile(
-          'Battery Temp',
+          _t('ပါဝါ စီးဆင်းမှု', 'Power Flow'),
+          '$sign${powerSignedW.toStringAsFixed(2)} W',
+          _t('ဗို့အား × လျှပ်စီး နှုန်း', 'V × A live rate'),
+          Icons.flash_on,
+        ),
+        _metricTile(
+          _t('လျှပ်စီး (Current)', 'Current'),
+          '${s.currentMa >= 0 ? '+' : ''}${s.currentMa.toStringAsFixed(0)} mA',
+          '${s.currentA.toStringAsFixed(2)} A',
+          Icons.speed,
+        ),
+        _metricTile(
+          _t('ဗို့အား (Voltage)', 'Voltage'),
+          '${s.voltageMv} mV',
+          '${s.voltageV.toStringAsFixed(2)} V',
+          Icons.electrical_services,
+        ),
+        _metricTile(
+          _t('ဘက်ထရီ အပူချိန်', 'Battery Temp'),
           '${s.temperatureC.toStringAsFixed(1)} °C',
           '${thermal.label} • ${s.temperatureF.toStringAsFixed(1)} °F',
           Icons.thermostat,
@@ -472,7 +587,10 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Battery Thermal Monitor', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                Text(
+                  _t('ဘက်ထရီ အပူချိန် စောင့်ကြည့်မှု', 'Battery Thermal Monitor'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                ),
                 Text(
                   '${s.temperatureC.toStringAsFixed(1)} °C (${thermal.label})',
                   style: TextStyle(color: thermal.color, fontWeight: FontWeight.bold),
@@ -483,7 +601,7 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
             Text(thermal.detail, style: TextStyle(color: thermal.color)),
             const SizedBox(height: 8),
             Text(
-              'Session/Sample Range: Min ${minT.toStringAsFixed(1)} °C  •  Max ${maxT.toStringAsFixed(1)} °C',
+              '${_t('အနည်းဆုံး / အများဆုံး', 'Min / Max Range')}: ${minT.toStringAsFixed(1)} °C  •  ${maxT.toStringAsFixed(1)} °C',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
@@ -499,7 +617,10 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Power Trend (Watts over time)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            Text(
+              _t('ပါဝါ အတက်အကျ ဂရပ် (Watts)', 'Power Trend (Watts over time)'),
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
             const SizedBox(height: 10),
             SizedBox(
               height: 150,
@@ -521,19 +642,29 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Charging Sessions', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            Text(
+              _t('အားသွင်း မှတ်တမ်းများ', 'Charging Sessions'),
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
             const SizedBox(height: 8),
             if (_sessions.isEmpty)
-              const Text('No charging session recorded yet. Plug in charger to track.')
+              Text(
+                _t(
+                  'အားသွင်းမှတ်တမ်း မရှိသေးပါ။ ချာဂျာထိုးပြီး စမ်းသပ်ကြည့်ပါ။',
+                  'No charging session recorded yet. Plug in charger to track.',
+                ),
+              )
             else
               ..._sessions.take(8).map((sess) {
                 final mins = sess.duration.inMinutes;
                 return ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.history),
-                  title: Text('${sess.source}  •  Peak ${sess.peakPowerW.toStringAsFixed(1)}W  •  Avg ${sess.avgPowerW.toStringAsFixed(1)}W'),
+                  title: Text(
+                    '${_formatSource(sess.source)}  •  ${_t('အမြင့်ဆုံး', 'Peak')} ${sess.peakPowerW.toStringAsFixed(1)}W  •  ${_t('ပျမ်းမျှ', 'Avg')} ${sess.avgPowerW.toStringAsFixed(1)}W',
+                  ),
                   subtitle: Text(
-                    '${sess.startPct.toStringAsFixed(0)}% -> ${sess.endPct.toStringAsFixed(0)}%  |  ${mins}m  |  Max Temp ${sess.maxTempC.toStringAsFixed(1)}°C',
+                    '${sess.startPct.toStringAsFixed(0)}% -> ${sess.endPct.toStringAsFixed(0)}%  |  ${mins}m  |  ${_t('အပူဆုံး', 'Max Temp')} ${sess.maxTempC.toStringAsFixed(1)}°C',
                   ),
                 );
               }),

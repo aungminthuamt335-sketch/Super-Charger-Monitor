@@ -13,9 +13,19 @@ workflows:
           flutter pub get
           dart run flutter_launcher_icons
 
-          mkdir -p android/app/src/main/kotlin/com/example/super_monitor
-          cat << 'KOTLIN_EOF' > android/app/src/main/kotlin/com/example/super_monitor/MainActivity.kt
-          package com.example.super_monitor
+          MAIN_KT=$(find android/app/src/main -name "MainActivity.kt" | head -n 1)
+          if [ -z "$MAIN_KT" ]; then
+            MAIN_KT="android/app/src/main/kotlin/com/example/super_charger_monitor/MainActivity.kt"
+            mkdir -p "$(dirname "$MAIN_KT")"
+          fi
+
+          PKG_NAME=$(grep -oE '^package [a-zA-Z0-9_.] +' "$MAIN_KT" | head -n 1 | awk '{print $2}')
+          if [ -z "$PKG_NAME" ]; then
+            PKG_NAME="com.example.super_charger_monitor"
+          fi
+
+          cat << KOTLIN_EOF > "$MAIN_KT"
+          package $PKG_NAME
 
           import android.content.Context
           import android.content.Intent

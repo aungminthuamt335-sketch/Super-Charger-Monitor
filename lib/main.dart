@@ -146,6 +146,22 @@ class ThermalStateInfo {
   });
 }
 
+class AiDiagnosticReport {
+  final int score;
+  final String stage;
+  final String diagnosis;
+  final String recommendation;
+  final Color accentColor;
+
+  const AiDiagnosticReport({
+    required this.score,
+    required this.stage,
+    required this.diagnosis,
+    required this.recommendation,
+    required this.accentColor,
+  });
+}
+
 class ChargerSuperMonitorPage extends StatefulWidget {
   const ChargerSuperMonitorPage({super.key});
 
@@ -352,6 +368,118 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
     return PowerQualityLevel.stable;
   }
 
+  AiDiagnosticReport _analyzeWithAi(TelemetrySample s) {
+    int score = 100;
+
+    String stage;
+    if (!s.isCharging) {
+      stage = _t('ဓာတ်အား ထုတ်ယူ / ရပ်နားအဆင့်', 'Discharge / Standby Stage');
+    } else if (s.percentage >= 99.5) {
+      stage = _t('အားပြည့် ထိန်းသိမ်းအဆင့် (Full)', 'Full / Top-off Stage');
+    } else if (s.percentage >= 80.0) {
+      stage = _t('အားလျှော့သွင်းအဆင့် (Trickle / Taper)', 'Taper / Trickle Stage');
+    } else if (s.powerW >= 20.0) {
+      stage = _t('မြန်နှုန်းမြင့် အားသွင်းအဆင့် (High-Rate)', 'High-Rate Fast Stage');
+    } else {
+      stage = _t('ပုံမှန် လျှပ်စီးထိန်းအဆင့် (Constant-Current)', 'Constant-Current Stage');
+    }
+
+    final recent = _samples.length > 10 ? _samples.sublist(_samples.length - 10) : _samples;
+    double voltageSpread = 0;
+    double currentSpread = 0;
+    double powerDelta = 0;
+    double tempDelta = 0;
+
+    if (recent.length >= 2) {
+      final volts = recent.map((e) => e.voltageMv.toDouble()).toList();
+      final currs = recent.map((e) => e.currentMa.abs()).toList();
+      voltageSpread = volts.reduce(max) - volts.reduce(min);
+      currentSpread = currs.reduce(max) - currs.reduce(min);
+      powerDelta = recent.last.powerW - recent.first.powerW;
+      tempDelta = recent.last.temperatureC - recent.first.temperatureC;
+    }
+
+    if (s.temperatureC >= 43.0) {
+      score -= 35;
+    } else if (s.temperatureC >= 40.0) {
+      score -= 18;
+    } else if (s.temperatureC > 37.5) {
+      score -= 8;
+    }
+
+    if (voltageSpread > 450) {
+      score -= 22;
+    } else if (voltageSpread > 220) {
+      score -= 10;
+    }
+
+    if (currentSpread > 1200) {
+      score -= 20;
+    } else if (currentSpread > 650) {
+      score -= 10;
+    }
+
+    if (s.isCharging && s.voltageMv > 0 && s.voltageMv < 3500) {
+      score -= 20;
+    }
+
+    score = score.clamp(15, 100);
+
+    String diagnosis;
+    String recommendation;
+    Color accent;
+
+    if (s.temperatureC >= 42.5 && powerDelta < -2.0 && s.percentage < 85.0) {
+      diagnosis = _t(
+        'အပူချိန် (${s.temperatureC.toStringAsFixed(1)}°C) တက်လာချိန် ပါဝါကျဆင်းနေသဖြင့် Thermal Throttling ဖြစ်နေနိုင်သည်။',
+        'Power dropped while temperature (${s.temperatureC.toStringAsFixed(1)}°C) rose, indicating likely thermal throttling.',
+      );
+      recommendation = _t(
+        'ဖုန်း case ဖြုတ်ပါ၊ လေဝင်လေထွက်ကောင်းသော နေရာတွင် ထားပါ သို့မဟုတ် ဖုန်းအသုံးပြုမှု ခဏရပ်ပါ။',
+        'Remove the phone case, move to a cooler spot, and pause heavy phone usage.',
+      );
+      accent = const Color(0xFFFF5252);
+    } else if (voltageSpread > 260 || currentSpread > 700) {
+      diagnosis = _t(
+        'ဗို့အား (${voltageSpread.toStringAsFixed(0)}mV) သို့မဟုတ် လျှပ်စီး (${currentSpread.toStringAsFixed(0)}mA) အတက်အကျများနေသည်။ ကြိုး/ပလပ်အဆက် မငြိမ်မှု ဖြစ်နိုင်သည်။',
+        'Noticeable voltage (${voltageSpread.toStringAsFixed(0)}mV) or current (${currentSpread.toStringAsFixed(0)}mA) swing—possible loose cable or power source ripple.',
+      );
+      recommendation = _t(
+        'USB ကြိုးနှင့် ချာဂျာခေါင်း/ပလပ်အဆက်ကို သေချာပြန်စစ်ပါ၊ အခြားကြိုး သို့မဟုတ် ပါဝါရင်းမြစ်ဖြင့် ယှဉ်စမ်းပါ။',
+        'Reseat the cable and charger plug, and test with another known-good cable or power outlet.',
+      );
+      accent = const Color(0xFFFFCA28);
+    } else if (s.isCharging && s.powerW < 4.5 && s.percentage < 85.0) {
+      diagnosis = _t(
+        'ဘက်ထရီ 85% မပြည့်သေးဘဲ ပါဝါ (${s.powerW.toStringAsFixed(1)}W) နည်းနေသည်။ Slow/USB limit သို့မဟုတ် ကြိုးအရည်အသွေးကြောင့် ဖြစ်နိုင်သည်။',
+        'Low power (${s.powerW.toStringAsFixed(1)}W) below 85% charge—may be limited by USB port, cable rating, or low temp.',
+      );
+      recommendation = _t(
+        'Fast charger / PD/QC ကြိုးစစ်ဆေးပါ၊ အေးလွန်းသော နေရာဖြစ်ပါက အပူချိန် ($tempDelta°C shift) ကို စောင့်ကြည့်ပါ။',
+        'Check fast-charge cable/adapter support and monitor if cold ambient temperature is slowing intake.',
+      );
+      accent = const Color(0xFF29B6F6);
+    } else {
+      diagnosis = _t(
+        'လက်ရှိ အားသွင်းလမ်းကြောင်း အခြေအနေ ကောင်းမွန်ပြီး ဗို့အား/အပူချိန် မျှတနေသည်။',
+        'Current charging path telemetry looks healthy with balanced voltage and thermal behavior.',
+      );
+      recommendation = _t(
+        'လက်ရှိ ချာဂျာနှင့် ကြိုးကို ဆက်လက်အသုံးပြုနိုင်ပြီး အပူချိန် 40°C ကျော်ပါက သတိထားပါ။',
+        'Current charger and cable look good; keep an eye on temperature if it passes 40°C.',
+      );
+      accent = const Color(0xFF00E676);
+    }
+
+    return AiDiagnosticReport(
+      score: score,
+      stage: stage,
+      diagnosis: diagnosis,
+      recommendation: recommendation,
+      accentColor: accent,
+    );
+  }
+
   String _estimateTimeToFull(TelemetrySample s) {
     if (!s.isCharging) return '--:--';
     if (s.percentage >= 99.5) return _t('00:00 (ပြည့်ပြီ)', '00:00 (Full)');
@@ -443,6 +571,8 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
               children: [
                 _buildHeroStatusCard(latest, quality),
                 const SizedBox(height: 12),
+                _buildAiAnalyzerCard(latest),
+                const SizedBox(height: 12),
                 _buildMetricsGrid(latest),
                 const SizedBox(height: 12),
                 _buildThermalDetailCard(latest),
@@ -489,6 +619,53 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
             Text(
               '${_t('ဓာတ်အား အရည်အသွေး', 'Power Quality')}: ${quality.desc(_lang)}',
               style: TextStyle(color: quality.color, fontWeight: FontWeight.w500),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAiAnalyzerCard(TelemetrySample s) {
+    final ai = _analyzeWithAi(s);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.auto_awesome, color: ai.accentColor, size: 20),
+                    const SizedBox(width: 8),
+                    Text(
+                      _t('AI အားသွင်းလမ်းကြောင်း သုံးသပ်ချက်', 'AI Charging Path Analyzer'),
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    ),
+                  ],
+                ),
+                Chip(
+                  label: Text(
+                    '${_t('ရမှတ်', 'Score')}: ${ai.score}/100',
+                    style: TextStyle(color: ai.accentColor, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '${_t('အဆင့်', 'Stage')}: ${ai.stage}',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            Text(ai.diagnosis, style: TextStyle(color: ai.accentColor)),
+            const SizedBox(height: 6),
+            Text(
+              '${_t('အကြံပြုချက်', 'Tip')}: ${ai.recommendation}',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
         ),

@@ -55,6 +55,7 @@ class TelemetrySample {
   double get voltageV => voltageMv / 1000.0;
   double get currentA => currentMa / 1000.0;
   double get powerW => voltageV * currentA;
+  double get temperatureF => (temperatureC * 9 / 5) + 32;
 }
 
 class ChargeSessionRecord {
@@ -94,6 +95,18 @@ enum PowerQualityLevel {
   final Color color;
 
   const PowerQualityLevel(this.label, this.description, this.color);
+}
+
+class ThermalStateInfo {
+  final String label;
+  final String detail;
+  final Color color;
+
+  const ThermalStateInfo({
+    required this.label,
+    required this.detail,
+    required this.color,
+  });
 }
 
 class ChargerSuperMonitorPage extends StatefulWidget {
@@ -179,6 +192,35 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
       if (!mounted) return;
       setState(() => _lastError = e.toString());
     }
+  }
+
+  ThermalStateInfo _classifyTemperature(double tempC) {
+    if (tempC < 20.0) {
+      return const ThermalStateInfo(
+        label: 'Cool',
+        detail: 'ဘက်ထရီအေးမြနေသည်။ အေးလွန်းပါက fast charge နှေးနိုင်သည်။',
+        color: Color(0xFF40C4FF),
+      );
+    }
+    if (tempC <= 37.5) {
+      return const ThermalStateInfo(
+        label: 'Normal',
+        detail: 'ဘက်ထရီအပူချိန် ပုံမှန်ကောင်းမွန်သော အခြေအနေ ဖြစ်သည်။',
+        color: Color(0xFF00E676),
+      );
+    }
+    if (tempC <= 42.5) {
+      return const ThermalStateInfo(
+        label: 'Warm',
+        detail: 'အားသွင်းစဉ် အနည်းငယ်နွေးလာသည်။ ဖုန်း cover ဖြုတ်ထားနိုင်သည်။',
+        color: Color(0xFFFFCA28),
+      );
+    }
+    return const ThermalStateInfo(
+      label: 'High Heat',
+      detail: 'အပူချိန်မြင့်နေသည်။ အားသွင်းနှုန်း လျှော့ချနိုင်ပြီး ဂရုပြုပါ။',
+      color: Color(0xFFFF5252),
+    );
   }
 
   String _classifySpeed(TelemetrySample s) {
@@ -285,7 +327,7 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
         title: const Text('Super Charger Monitor'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.battery_settings),
+            icon: const Icon(Icons.battery_charging_full),
             tooltip: 'Set Battery mAh',
             onPressed: _editCapacityDialog,
           ),
@@ -305,6 +347,8 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
                 const SizedBox(height: 12),
                 _buildMetricsGrid(latest),
                 const SizedBox(height: 12),
+                _buildThermalDetailCard(latest),
+                const SizedBox(height: 12),
                 _buildPowerGraphCard(),
                 const SizedBox(height: 12),
                 _buildSessionsCard(),
@@ -316,6 +360,7 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
   Widget _buildHeroStatusCard(TelemetrySample s, PowerQualityLevel quality) {
     final speedLabel = _classifySpeed(s);
     final eta = _estimateTimeToFull(s);
+    final thermal = _classifyTemperature(s.temperatureC);
 
     return Card(
       child: Padding(
@@ -338,6 +383,7 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
             ),
             const SizedBox(height: 8),
             Text('Source: ${s.source}  |  Speed: $speedLabel'),
+            Text('Battery Temp: ${s.temperatureC.toStringAsFixed(1)} °C (${thermal.label})'),
             Text('Estimated Time to Full: $eta  (Cap: ${_batteryCapacityMah.toStringAsFixed(0)} mAh)'),
             const SizedBox(height: 8),
             Text(
@@ -353,6 +399,7 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
   Widget _buildMetricsGrid(TelemetrySample s) {
     final powerSignedW = s.powerW;
     final sign = powerSignedW > 0 ? '+' : '';
+    final thermal = _classifyTemperature(s.temperatureC);
     return GridView.count(
       crossAxisCount: 2,
       shrinkWrap: true,
@@ -364,12 +411,24 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
         _metricTile('Power Flow', '$sign${powerSignedW.toStringAsFixed(2)} W', 'V × A live rate', Icons.flash_on),
         _metricTile('Current', '${s.currentMa >= 0 ? '+' : ''}${s.currentMa.toStringAsFixed(0)} mA', '${s.currentA.toStringAsFixed(2)} A', Icons.speed),
         _metricTile('Voltage', '${s.voltageMv} mV', '${s.voltageV.toStringAsFixed(2)} V', Icons.electrical_services),
-        _metricTile('Temperature', '${s.temperatureC.toStringAsFixed(1)} °C', 'Battery thermal', Icons.thermostat),
+        _metricTile(
+          'Battery Temp',
+          '${s.temperatureC.toStringAsFixed(1)} °C',
+          '${thermal.label} • ${s.temperatureF.toStringAsFixed(1)} °F',
+          Icons.thermostat,
+          accentColor: thermal.color,
+        ),
       ],
     );
   }
 
-  Widget _metricTile(String title, String value, String subtitle, IconData icon) {
+  Widget _metricTile(
+    String title,
+    String value,
+    String subtitle,
+    IconData icon, {
+    Color? accentColor,
+  }) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -381,11 +440,52 @@ class _ChargerSuperMonitorPageState extends State<ChargerSuperMonitorPage> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(title, style: Theme.of(context).textTheme.labelLarge),
-                Icon(icon, size: 18),
+                Icon(icon, size: 18, color: accentColor),
               ],
             ),
-            Text(value, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+            Text(
+              value,
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: accentColor,
+                  ),
+            ),
             Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildThermalDetailCard(TelemetrySample s) {
+    final thermal = _classifyTemperature(s.temperatureC);
+    final temps = _samples.map((e) => e.temperatureC).toList();
+    final minT = temps.isEmpty ? s.temperatureC : temps.reduce(min);
+    final maxT = temps.isEmpty ? s.temperatureC : temps.reduce(max);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('Battery Thermal Monitor', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                Text(
+                  '${s.temperatureC.toStringAsFixed(1)} °C (${thermal.label})',
+                  style: TextStyle(color: thermal.color, fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(thermal.detail, style: TextStyle(color: thermal.color)),
+            const SizedBox(height: 8),
+            Text(
+              'Session/Sample Range: Min ${minT.toStringAsFixed(1)} °C  •  Max ${maxT.toStringAsFixed(1)} °C',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           ],
         ),
       ),

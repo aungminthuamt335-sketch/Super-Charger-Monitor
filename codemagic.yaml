@@ -11,6 +11,7 @@ workflows:
           rm -rf android
           flutter create --platforms=android .
           flutter pub get
+          dart run flutter_launcher_icons
 
           mkdir -p android/app/src/main/kotlin/com/example/super_monitor
           cat << 'KOTLIN_EOF' > android/app/src/main/kotlin/com/example/super_monitor/MainActivity.kt

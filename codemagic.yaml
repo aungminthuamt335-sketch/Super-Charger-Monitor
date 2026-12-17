@@ -9,7 +9,7 @@ workflows:
         script: |
           set -e
           rm -rf android
-          flutter create --platforms=android
+          flutter create --platforms=android .
           flutter pub get
 
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
@@ -278,7 +278,9 @@ workflows:
                   <action android:name="android.intent.action.BATTERY_CHANGED" />
                   <action android:name="com.example.super_monitor.ACTION_REFRESH_WIDGET" />
               </intent-filter>
-              <meta-data android:name="android.appwidget.provider" android:resource="@xml/charger_widget_info" />
+              <meta-data
+                  android:name="android.appwidget.provider"
+                  android:resource="@xml/charger_widget_info" />
           </receiver>"""
               if app_open and "ChargerHomeWidgetProvider" not in mtext:
                   app_tag = app_open.group(0)

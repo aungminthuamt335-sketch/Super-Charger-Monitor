@@ -12,8 +12,11 @@ workflows:
           flutter create --platforms=android .
           flutter pub get
 
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platforms;android-37" "build-tools;35.0.0" || true
+          SDKMAN=$(command -v sdkmanager || find "${ANDROID_HOME:-$HOME/Android/Sdk}" -name "sdkmanager" 2>/dev/null | head -n 1 || true)
+          if [ -n "$SDKMAN" ]; then
+            yes | "$SDKMAN" --licenses >/dev/null 2>&1 || true
+            "$SDKMAN" "platforms;android-37" "build-tools;35.0.0" || true
+          fi
 
           python3 -c '
           import pathlib, re
@@ -293,16 +296,17 @@ workflows:
               is_kts = path_str.endswith(".kts")
               out = []
               for line in p.read_text(encoding="utf-8").splitlines():
+                  indent = re.match(r"^\s*", line).group(0)
                   if is_kts:
                       if re.search(r"\bcompileSdk\b|\bcompileSdkVersion\b", line):
-                          line = f"{re.match(r\"^\s*\", line).group(0)}compileSdk = 37"
+                          line = f"{indent}compileSdk = 37"
                       elif re.search(r"\btargetSdk\b|\btargetSdkVersion\b", line):
-                          line = f"{re.match(r\"^\s*\", line).group(0)}targetSdk = 37"
+                          line = f"{indent}targetSdk = 37"
                   else:
                       if re.search(r"\bcompileSdkVersion\b|\bcompileSdk\b", line):
-                          line = f"{re.match(r\"^\s*\", line).group(0)}compileSdkVersion 37"
+                          line = f"{indent}compileSdkVersion 37"
                       elif re.search(r"\btargetSdkVersion\b|\btargetSdk\b", line):
-                          line = f"{re.match(r\"^\s*\", line).group(0)}targetSdkVersion 37"
+                          line = f"{indent}targetSdkVersion 37"
                   out.append(line)
               p.write_text("\n".join(out) + "\n", encoding="utf-8")
 

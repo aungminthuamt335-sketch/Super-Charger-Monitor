@@ -1,29 +1,37 @@
-name: super_charger_monitor
-description: Advanced Super Charger Monitor with Session History, Smart Alerts, Multi-Graphs, MM/EN & Export
-publish_to: 'none'
-version: 2.0.0+2
+workflows:
+  android-release-apk:
+    name: Build Android Release APK
+    max_build_duration: 60
+    environment:
+      flutter: stable
+    scripts:
+      - name: Prepare Android project and build APK
+        script: |
+          set -e
+          rm -rf android
+          flutter create --platforms=android
+          flutter pub get
 
-environment:
-  sdk: '>=3.2.0 <4.0.0'
+          if [ -f "android/app/build.gradle.kts" ]; then
+            sed -i 's/compileSdk = [0-9]*/compileSdk = 37/g; s/compileSdk = flutter\.compileSdkVersion/compileSdk = 37/g; s/targetSdk = [0-9]*/targetSdk = 37/g; s/targetSdk = flutter\.targetSdkVersion/targetSdk = 37/g' android/app/build.gradle.kts
+          fi
 
-dependencies:
-  flutter:
-    sdk: flutter
-  battery_plus: ^6.0.3
-  shared_preferences: ^2.3.3
+          if [ -f "android/app/build.gradle" ]; then
+            sed -i 's/compileSdkVersion [0-9]*/compileSdkVersion 37/g; s/compileSdkVersion flutter\.compileSdkVersion/compileSdkVersion 37/g; s/compileSdk [0-9]*/compileSdk 37/g; s/targetSdkVersion [0-9]*/targetSdkVersion 37/g; s/targetSdk [0-9]*/targetSdk 37/g' android/app/build.gradle
+          fi
 
-dev_dependencies:
-  flutter_test:
-    sdk: flutter
-  flutter_lints: ^4.0.0
-  flutter_launcher_icons: ^0.14.1
-
-flutter:
-  uses-material-design: true
-  assets:
-    - assets/
-
+          ICON_FILE=$(find assets -maxdepth 2 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) | head -n 1 || true)
+          if [ -n "$ICON_FILE" ]; then
+            dart run flutter_launcher_icons:generate -f <(
+              cat <<EOF
 flutter_launcher_icons:
   android: true
   ios: false
-  image_path: "assets/app_icon.png"
+  image_path: "$ICON_FILE"
+EOF
+            ) || true
+          fi
+
+          flutter build apk --release
+    artifacts:
+      - build/app/outputs/flutter-apk/app-release.apk

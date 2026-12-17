@@ -12,16 +12,25 @@ workflows:
           flutter create --platforms=android .
           flutter pub get
 
-          SDKMAN=$(command -v sdkmanager || find "${ANDROID_HOME:-$HOME/Android/Sdk}" -name "sdkmanager" 2>/dev/null | head -n 1 || true)
-          if [ -n "$SDKMAN" ]; then
-            yes | "$SDKMAN" --licenses >/dev/null 2>&1 || true
-            "$SDKMAN" "platforms;android-37" "build-tools;35.0.0" || true
-          fi
-
           python3 -c '
           import pathlib, re
 
           root = pathlib.Path(".")
+          sdk_dir = pathlib.Path("/usr/local/share/android-sdk")
+          plat37 = sdk_dir / "platforms" / "android-37"
+          if not plat37.exists():
+              plat37.mkdir(parents=True, exist_ok=True)
+              plat36 = sdk_dir / "platforms" / "android-36"
+              if plat36.exists():
+                  for item in plat36.iterdir():
+                      target = plat37 / item.name
+                      if not target.exists():
+                          target.symlink_to(item)
+              if not (plat37 / "android.jar").exists() and (plat36 / "android.jar").exists():
+                  (plat37 / "android.jar").symlink_to(plat36 / "android.jar")
+              if not (plat37 / "source.properties").exists():
+                  (plat37 / "source.properties").write_text("Pkg.Desc=Android SDK Platform 37\nPkg.UserSrc=false\nPlatform.Version=37\nAndroidVersion.ApiLevel=37\n", encoding="utf-8")
+
           main_kt_list = list(root.glob("android/app/src/main/**/MainActivity.kt"))
           if main_kt_list:
               main_kt = main_kt_list[0]
@@ -244,7 +253,7 @@ workflows:
                       val views = RemoteViews(context.packageName, R.layout.charger_widget)
                       views.setTextViewText(R.id.widget_pct_status, String.format(Locale.US, "%d%% · %s", pct, status))
                       views.setTextViewText(R.id.widget_power, String.format(Locale.US, "%.2f W", powerW))
-                      views.setTextViewTextColor(R.id.widget_power, if (powerW >= 0.0) Color.parseColor("#34D399") else Color.parseColor("#F87171"))
+                      views.setTextColor(R.id.widget_power, if (powerW >= 0.0) Color.parseColor("#34D399") else Color.parseColor("#F87171"))
                       views.setTextViewText(R.id.widget_source_speed, String.format(Locale.US, "%s · %s", source, speed))
                       views.setTextViewText(R.id.widget_voltage_line, String.format(Locale.US, "Voltage: %d mV (%.2f V)", voltageMv, voltageV))
                       views.setTextViewText(R.id.widget_details, String.format(Locale.US, "Current: %.0f mA · Temp: %.1f °C", currentMa, tempC))

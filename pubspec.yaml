@@ -1,7 +1,7 @@
 name: super_charger_monitor
-description: Super Charger Monitor & Power Quality App
+description: Advanced Super Charger Monitor with Session History, Smart Alerts, Multi-Graphs, MM/EN & Export
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: '>=3.2.0 <4.0.0'
@@ -9,20 +9,13 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  cupertino_icons: ^1.0.8
+  battery_plus: ^6.0.3
+  shared_preferences: ^2.3.3
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
-  flutter_launcher_icons: ^0.14.3
 
 flutter:
   uses-material-design: true
-  assets:
-    - assets/app_icon.png
-
-flutter_launcher_icons:
-  android: true
-  ios: false
-  image_path: "assets/app_icon.png"

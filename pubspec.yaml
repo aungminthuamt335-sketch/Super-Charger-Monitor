@@ -12,16 +12,8 @@ workflows:
           flutter create --platforms=android
           flutter pub get
 
-          if [ -f "android/app/build.gradle.kts" ]; then
-            sed -i 's/compileSdk = [0-9]*/compileSdk = 37/g; s/compileSdk = flutter\.compileSdkVersion/compileSdk = 37/g; s/targetSdk = [0-9]*/targetSdk = 37/g; s/targetSdk = flutter\.targetSdkVersion/targetSdk = 37/g' android/app/build.gradle.kts
-          fi
-
-          if [ -f "android/app/build.gradle" ]; then
-            sed -i 's/compileSdkVersion [0-9]*/compileSdkVersion 37/g; s/compileSdkVersion flutter\.compileSdkVersion/compileSdkVersion 37/g; s/compileSdk [0-9]*/compileSdk 37/g; s/targetSdkVersion [0-9]*/targetSdkVersion 37/g; s/targetSdk [0-9]*/targetSdk 37/g' android/app/build.gradle
-          fi
-
           ICON_FILE=$(find assets -maxdepth 2 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) | head -n 1 || true)
-          if [ -n "$ICON_FILE" ]; then
+          if [ -n "$ICON_FILE" ] && grep -q "flutter_launcher_icons:" pubspec.yaml; then
             dart run flutter_launcher_icons:generate -f <(
               cat <<EOF
 flutter_launcher_icons:
@@ -32,6 +24,299 @@ EOF
             ) || true
           fi
 
-          flutter build apk --release
-    artifacts:
-      - build/app/outputs/flutter-apk/app-release.apk
+          MAIN_KT=$(find android/app/src/main -name "MainActivity.kt" | head -n 1)
+          if [ -z "$MAIN_KT" ]; then
+            MAIN_KT="android/app/src/main/kotlin/com/example/super_charger_monitor/MainActivity.kt"
+            mkdir -p "$(dirname "$MAIN_KT")"
+          fi
+
+          PKG_NAME=$(grep -oE 'package [a-zA-Z0-9_.-]+' "$MAIN_KT" | head -n 1 | awk '{print $2}')
+          if [ -z "$PKG_NAME" ]; then
+            PKG_NAME="com.example.super_charger_monitor"
+          fi
+
+          RES_DIR="android/app/src/main/res"
+          mkdir -p "$RES_DIR/layout" "$RES_DIR/xml"
+
+          cat <<'XML_EOF' > "$RES_DIR/layout/charger_widget.xml"
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="#0D1714"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Super Charger"
+            android:textColor="#90E5FF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_pct_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="--% · --"
+            android:textColor="#34D399"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_power"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0.00 W"
+            android:textColor="#FFFFFF"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_source_speed"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Unplugged · Idle"
+            android:textColor="#A7F3D0"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_voltage_line"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="Voltage: 0 mV (0.00 V)"
+        android:textColor="#D1FAE5"
+        android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/widget_details"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="Current: 0 mA · Temp: 0.0 °C"
+        android:textColor="#9CA3AF"
+        android:textSize="11sp" />
+</LinearLayout>
+XML_EOF
+
+          cat <<'XML_EOF' > "$RES_DIR/xml/charger_widget_info.xml"
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:initialLayout="@layout/charger_widget"
+    android:minWidth="200dp"
+    android:minHeight="104dp"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellWidth="3"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />
+XML_EOF
+
+          cat <<KOTLIN_EOF > "$MAIN_KT"
+package $PKG_NAME
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.os.BatteryManager
+import android.widget.RemoteViews
+import androidx.annotation.NonNull
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.util.Locale
+
+internal object TelemetryReader {
+    fun read(context: Context): Map<String, Any> {
+        val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val percentage = if (level >= 0 && scale > 0) ((level * 100.0) / scale).toInt() else 0
+
+        val voltageMv = intent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+        val tempTenthsC = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+        val tempC = tempTenthsC / 10.0
+
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+            ?: BatteryManager.BATTERY_STATUS_UNKNOWN
+        val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+
+        val rawCurrent = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+        val currentMa = normalizeCurrentToMa(rawCurrent, status)
+
+        val chargeCounterUah = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+        val capacityPct = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+
+        return mapOf(
+            "percentage" to percentage,
+            "voltageMv" to voltageMv,
+            "currentMa" to currentMa,
+            "temperatureC" to tempC,
+            "status" to statusLabel(status),
+            "isCharging" to (status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL),
+            "source" to pluggedLabel(plugged),
+            "chargeCounterMah" to if (chargeCounterUah != Int.MIN_VALUE) chargeCounterUah / 1000.0 else -1.0,
+            "capacityReported" to if (capacityPct != Int.MIN_VALUE) capacityPct else -1,
+            "timestampMs" to System.currentTimeMillis()
+        )
+    }
+
+    private fun normalizeCurrentToMa(raw: Int, status: Int): Double {
+        if (raw == Int.MIN_VALUE || raw == 0) return 0.0
+        var ma = raw.toDouble()
+        if (kotlin.math.abs(ma) > 20000.0) {
+            ma /= 1000.0
+        }
+        if (status == BatteryManager.BATTERY_STATUS_CHARGING && ma < 0) {
+            ma = kotlin.math.abs(ma)
+        } else if (status == BatteryManager.BATTERY_STATUS_DISCHARGING && ma > 0) {
+            ma = -ma
+        }
+        return ma
+    }
+
+    private fun statusLabel(status: Int): String = when (status) {
+        BatteryManager.BATTERY_STATUS_CHARGING -> "Charging"
+        BatteryManager.BATTERY_STATUS_FULL -> "Full"
+        BatteryManager.BATTERY_STATUS_DISCHARGING -> "Discharging"
+        BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "Not Charging"
+        else -> "Unknown"
+    }
+
+    private fun pluggedLabel(plugged: Int): String = when (plugged) {
+        BatteryManager.BATTERY_PLUGGED_AC -> "AC Adapter"
+        BatteryManager.BATTERY_PLUGGED_USB -> "USB Port"
+        BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Wireless"
+        else -> "Unplugged"
+    }
+}
+
+class ChargerHomeWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray
+    ) {
+        for (appWidgetId in appWidgetIds) {
+            updatingWidget(context, appWidgetManager, appWidgetId)
+        }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == ACTION_REFRESH_WIDGET || intent.action == Intent.ACTION_BATTERY_CHANGED) {
+            val mgr = AppWidgetManager.getInstance(context)
+            val ids = mgr.getAppWidgetIds(ComponentName(context, ChargerHomeWidgetProvider::class.java))
+            if (ids.isNotEmpty()) {
+                onUpdate(context, mgr, ids)
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_REFRESH_WIDGET = "com.example.super_charger_monitor.ACTION_REFRESH_WIDGET"
+
+        fun speedLabel(isCharging: Boolean, powerW: Double): String {
+            if (!isCharging) return "Discharging"
+            if (powerW >= 45.0) return "Ultra Fast"
+            if (powerW >= 25.0) return "Turbo Fast"
+            if (powerW >= 10.0) return "Fast Charge"
+            if (powerW >= 4.5) return "Standard"
+            return "Slow Charge"
+        }
+
+        fun updatingWidget(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetId: Int
+        ) {
+            val data = TelemetryReader.read(context)
+            val pct = (data["percentage"] as? Int) ?: 0
+            val status = (data["status"] as? String) ?: "Unplugged"
+            val source = (data["source"] as? String) ?: "Unplugged"
+            val isCharging = (data["isCharging"] as? Boolean) ?: false
+            val voltageMv = (data["voltageMv"] as? Int) ?: 0
+            val currentMa = (data["currentMa"] as? Double) ?: 0.0
+            val tempC = (data["temperatureC"] as? Double) ?: 0.0
+
+            val voltageV = voltageMv / 1000.0
+            val currentA = currentMa / 1000.0
+            val powerW = voltageV * currentA
+            val speed = speedLabel(isCharging, powerW)
+
+            val views = RemoteViews(context.packageName, R.layout.charger_widget)
+            views.setTextViewText(
+                R.id.widget_pct_status,
+                String.format(Locale.US, "%d%% · %s", pct, status)
+            )
+            views.setTextViewText(
+                R.id.widget_power,
+                String.format(Locale.US, "%.2f W", powerW)
+            )
+            views.setTextViewTextColor(
+                R.id.widget_power,
+                if (powerW >= 0.0) Color.parseColor("#34D399") else Color.parseColor("#F87171")
+            )
+            views.setTextViewText(
+                R.id.widget_source_speed,
+                String.format(Locale.US, "%s · %s", source, speed)
+            )
+            views.setTextViewText(
+                R.id.widget_voltage_line,
+                String.format(Locale.US, "Voltage: %d mV (%.2f V)", voltageMv, voltageV)
+            )
+            views.setTextViewText(
+                R.id.widget_details,
+                String.format(Locale.US, "Current: %.0f mA · Temp: %.1f °C", currentMa, tempC)
+            )
+
+            val refreshIntent = Intent(context, ChargerHomeWidgetProvider::class.java).apply {
+                action = ACTION_REFRESH_WIDGET
+            }
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                appWidgetId,
+                refreshIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
+
+            appWidgetManager.updateAppWidget(appWidgetId, views)
+        }
+    }
+}
+
+class MainActivity : FlutterActivity() {
+    private

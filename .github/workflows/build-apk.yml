@@ -25,17 +25,218 @@ jobs:
           flutter-version: '3.24.5'
           channel: 'stable'
 
-      - name: Ensure Android project files exist & keep main.dart
+      - name: Prepare Android project, widget resources & compileSdk 37
         run: |
-          if [ ! -f "android/app/build.gradle" ] && [ ! -f "android/app/build.gradle.kts" ]; then
-            mkdir -p /tmp/scm_backup
+          set -e
+          mkdir -p /tmp/scm_backup
+          if [ -f "lib/main.dart" ]; then
             cp lib/main.dart /tmp/scm_backup/main.dart
-            flutter create --platforms=android --org com.example.supercharger --project-name super_charger_monitor .
+          fi
+          MAIN_KT_SRC=$(find android/app/src/main -name "MainActivity.kt" | head -n 1 || true)
+          if [ -n "$MAIN_KT_SRC" ]; then
+            cp "$MAIN_KT_SRC" /tmp/scm_backup/MainActivity.kt
+          fi
+
+          if [ ! -f "android/app/build.gradle" ] && [ ! -f "android/app/build.gradle.kts" ]; then
+            flutter create --platforms=android --org com.example.super_monitor --project-name super_charger_monitor .
+          fi
+
+          if [ -f "/tmp/scm_backup/main.dart" ]; then
+            mkdir -p lib
             cp /tmp/scm_backup/main.dart lib/main.dart
           fi
 
+          if [ -f "/tmp/scm_backup/MainActivity.kt" ]; then
+            TARGET_KT=$(find android/app/src/main -name "MainActivity.kt" | head -n 1 || true)
+            if [ -z "$TARGET_KT" ]; then
+              TARGET_KT="android/app/src/main/kotlin/com/example/super_monitor/MainActivity.kt"
+              mkdir -p "$(dirname "$TARGET_KT")"
+            fi
+            cp /tmp/scm_backup/MainActivity.kt "$TARGET_KT"
+          fi
+
+          RES_DIR="android/app/src/main/res"
+          mkdir -p "$RES_DIR/layout" "$RES_DIR/xml"
+
+          cat <<'XML_EOF' > "$RES_DIR/layout/charger_widget.xml"
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="#0D1714"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Super Charger"
+            android:textColor="#90E5FF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_pct_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="--% · --"
+            android:textColor="#34D399"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_power"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0.00 W"
+            android:textColor="#FFFFFF"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_source_speed"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Unplugged · Idle"
+            android:textColor="#A7F3D0"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_voltage_line"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="Voltage: 0 mV (0.00 V)"
+        android:textColor="#D1FAE5"
+        android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/widget_details"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="Current: 0 mA · Temp: 0.0 °C"
+        android:textColor="#9CA3AF"
+        android:textSize="11sp" />
+</LinearLayout>
+XML_EOF
+
+          cat <<'XML_EOF' > "$RES_DIR/xml/charger_widget_info.xml"
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:initialLayout="@layout/charger_widget"
+    android:minWidth="200dp"
+    android:minHeight="104dp"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellWidth="3"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />
+XML_EOF
+
+          python3 - <<'EOF'
+          import pathlib, re
+
+          manifest_path = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          if manifest_path.exists():
+              mtext = manifest_path.read_text(encoding="utf-8")
+              app_open = re.search(r"<application\b[^>]*>", mtext)
+              if app_open:
+                  app_tag = app_open.group(0)
+                  receiver_block = """
+          <receiver
+              android:name=".ChargerHomeWidgetProvider"
+              android:exported="true">
+              <intent-filter>
+                  <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                  <action android:name="android.intent.action.BATTERY_CHANGED" />
+                  <action android:name="com.example.super_monitor.ACTION_REFRESH_WIDGET" />
+              </intent-filter>
+              <meta-data
+                  android:name="android.appwidget.provider"
+                  android:resource="@xml/charger_widget_info" />
+          </receiver>"""
+                  if "ChargerHomeWidgetProvider" not in mtext and app_tag in mtext:
+                      mtext = mtext.replace(app_tag, app_tag + receiver_block, 1)
+                  manifest_path.write_text(mtext, encoding="utf-8")
+
+          for path_str in ["android/app/build.gradle.kts", "android/app/build.gradle"]:
+              p = pathlib.Path(path_str)
+              if not p.exists():
+                  continue
+              is_kts = path_str.endswith(".kts")
+              lines = p.read_text(encoding="utf-8").splitlines()
+              out = []
+              for line in lines:
+                  if is_kts:
+                      if re.search(r"\bcompileSdk\b|\bcompileSdkVersion\b", line):
+                          indent = re.match(r"^\s*", line).group(0)
+                          line = f"{indent}compileSdk = 37"
+                      elif re.search(r"\btargetSdk\b|\btargetSdkVersion\b", line):
+                          indent = re.match(r"^\s*", line).group(0)
+                          line = f"{indent}targetSdk = 37"
+                  else:
+                      if re.search(r"\bcompileSdkVersion\b|\bcompileSdk\b", line):
+                          indent = re.match(r"^\s*", line).group(0)
+                          line = f"{indent}compileSdkVersion 37"
+                      elif re.search(r"\btargetSdkVersion\b|\btargetSdk\b", line):
+                          indent = re.match(r"^\s*", line).group(0)
+                          line = f"{indent}targetSdkVersion 37"
+                  out.append(line)
+              p.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+          for settings_str in ["android/settings.gradle.kts", "android/settings.gradle"]:
+              sp = pathlib.Path(settings_str)
+              if not sp.exists():
+                  continue
+              stext = sp.read_text(encoding="utf-8")
+              if "37" not in stext or "compileSdk" not in stext:
+                  if settings_str.endswith(".kts"):
+                      stext = stext + '\ngradle.beforeProject { extra.set("compileSdkVersion", 37); extra.set("targetSdkVersion", 37) }\n'
+                  else:
+                      stext = stext + '\ngradle.beforeProject { ext.compileSdkVersion = 37; ext.targetSdkVersion = 37 }\n'
+                  sp.write_text(stext, encoding="utf-8")
+          EOF
+
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Generate launcher icons if asset exists
+        run: |
+          ICON_FILE=$(find assets -maxdepth 2 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) | head -n 1 || true)
+          if [ -n "$ICON_FILE" ]; then
+            dart run flutter_launcher_icons:generate -f <(
+              cat <<EOF
+          flutter_launcher_icons:
+            android: true
+            ios: false
+            image_path: "$ICON_FILE"
+          EOF
+            ) || true
+          fi
 
       - name: Build release APK
         run: flutter build apk --release

@@ -25,9 +25,12 @@ jobs:
           flutter-version: '3.24.5'
           channel: 'stable'
 
-      - name: Prepare Android project, widget resources & compileSdk 37
+      - name: Install Android SDK 37 & prepare project
         run: |
           set -e
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-37" "build-tools;35.0.0" || true
+
           mkdir -p /tmp/scm_backup
           if [ -f "lib/main.dart" ]; then
             cp lib/main.dart /tmp/scm_backup/main.dart
@@ -46,12 +49,12 @@ jobs:
             cp /tmp/scm_backup/main.dart lib/main.dart
           fi
 
+          TARGET_KT=$(find android/app/src/main -name "MainActivity.kt" | head -n 1 || true)
+          if [ -z "$TARGET_KT" ]; then
+            TARGET_KT="android/app/src/main/kotlin/com/example/super_monitor/MainActivity.kt"
+            mkdir -p "$(dirname "$TARGET_KT")"
+          fi
           if [ -f "/tmp/scm_backup/MainActivity.kt" ]; then
-            TARGET_KT=$(find android/app/src/main -name "MainActivity.kt" | head -n 1 || true)
-            if [ -z "$TARGET_KT" ]; then
-              TARGET_KT="android/app/src/main/kotlin/com/example/super_monitor/MainActivity.kt"
-              mkdir -p "$(dirname "$TARGET_KT")"
-            fi
             cp /tmp/scm_backup/MainActivity.kt "$TARGET_KT"
           fi
 
@@ -183,7 +186,7 @@ XML_EOF
                       mtext = mtext.replace(app_tag, app_tag + receiver_block, 1)
                   manifest_path.write_text(mtext, encoding="utf-8")
 
-          for path_str in ["android/app/build.gradle.kts", "android/app/build.gradle"]:
+          for path_str in ["android/app/build.gradle.kts", "android/app/build.gradle", "android/build.gradle.kts", "android/build.gradle"]:
               p = pathlib.Path(path_str)
               if not p.exists():
                   continue
@@ -213,12 +216,37 @@ XML_EOF
               if not sp.exists():
                   continue
               stext = sp.read_text(encoding="utf-8")
-              if "37" not in stext or "compileSdk" not in stext:
-                  if settings_str.endswith(".kts"):
-                      stext = stext + '\ngradle.beforeProject { extra.set("compileSdkVersion", 37); extra.set("targetSdkVersion", 37) }\n'
-                  else:
-                      stext = stext + '\ngradle.beforeProject { ext.compileSdkVersion = 37; ext.targetSdkVersion = 37 }\n'
-                  sp.write_text(stext, encoding="utf-8")
+              if settings_str.endswith(".kts"):
+                  hook = '''
+          gradle.beforeProject {
+              extra.set("compileSdkVersion", 37)
+              extra.set("targetSdkVersion", 37)
+              extensions.findByType<com.android.build.api.dsl.LibraryExtension>()?.apply { compileSdk = 37 }
+              extensions.findByType<com.android.build.api.dsl.ApplicationExtension>()?.apply {
+                  compileSdk = 37
+                  defaultConfig { targetSdk = 37 }
+              }
+          }
+          '''
+                  if "LibraryExtension" not in stext:
+                      sp.write_text(stext + hook, encoding="utf-8")
+              else:
+                  hook = '''
+          gradle.beforeProject {
+              ext.compileSdkVersion = 37
+              ext.targetSdkVersion = 37
+              if (it.hasProperty("android")) {
+                  it.android {
+                      compileSdkVersion 37
+                      defaultConfig {
+                          targetSdkVersion 37
+                      }
+                  }
+              }
+          }
+          '''
+                  if "compileSdkVersion 37" not in stext:
+                      sp.write_text(stext + hook, encoding="utf-8")
           EOF
 
       - name: Install dependencies

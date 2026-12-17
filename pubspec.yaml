@@ -1,21 +1,21 @@
-workflows:
-  android-super-charger-monitor:
-    name: Build Super Charger Monitor APK
-    max_build_duration: 60
-    environment:
-      flutter: stable
-    scripts:
-      - name: Ensure Android project files exist & keep main.dart
-        script: |
-          if [ ! -f "android/app/build.gradle" ] && [ ! -f "android/app/build.gradle.kts" ]; then
-            mkdir -p /tmp/scm_backup
-            cp lib/main.dart /tmp/scm_backup/main.dart
-            flutter create --platforms=android --org com.example.supercharger --project-name super_charger_monitor .
-            cp /tmp/scm_backup/main.dart lib/main.dart
-          fi
-      - name: Get Flutter dependencies
-        script: flutter pub get
-      - name: Build release APK
-        script: flutter build apk --release
-    artifacts:
-      - build/app/outputs/flutter-apk/app-release.apk
+name: super_charger_monitor
+description: Advanced Super Charger Monitor with Session History, Smart Alerts, Multi-Graphs, MM/EN & Export
+publish_to: 'none'
+version: 2.0.0+2
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  battery_plus: ^6.0.3
+  shared_preferences: ^2.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

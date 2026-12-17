@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,589 +12,730 @@ void main() {
   runApp(const SuperChargerMonitorApp());
 }
 
-class SuperChargerMonitorApp extends StatelessWidget {
+class SuperChargerMonitorApp extends StatefulWidget {
   const SuperChargerMonitorApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    const accent = Color(0xFF34D399);
-    const cardBg = Color(0xFF101B17);
-    const elevatedBg = Color(0xFF162520);
+  State<SuperChargerMonitorApp> createState() => _SuperChargerMonitorAppState();
+}
 
+class _SuperChargerMonitorAppState extends State<SuperChargerMonitorApp> {
+  bool _isMyanmar = true;
+
+  @override
+  Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Super Charger Monitor',
       debugShowCheckedModeBanner: false,
+      title: _isMyanmar
+          ? 'စူပါ ချာဂျာ မော်နီတာ OMEGA-MAX'
+          : 'Super Charger Monitor OMEGA-MAX',
       theme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF070D0B),
+        scaffoldBackgroundColor: const Color(0xFF040907),
         colorScheme: const ColorScheme.dark(
-          primary: accent,
-          secondary: Color(0xFF059669),
-          surface: cardBg,
-        ),
-        cardTheme: CardThemeData(
-          color: cardBg,
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: Color(0xFF1E342D)),
-          ),
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: elevatedBg,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFF254037)),
-          ),
+          primary: Color(0xFF34D399),
+          secondary: Color(0xFF38BDF8),
+          tertiary: Color(0xFFFBBF24),
+          surface: Color(0xFF0D1813),
         ),
       ),
-      home: const ChargerHomeScreen(),
+      home: MonitorHomePage(
+        isMyanmar: _isMyanmar,
+        onToggleLang: () => setState(() => _isMyanmar = !_isMyanmar),
+      ),
     );
   }
 }
 
-class _TelemetrySample {
-  final DateTime time;
-  final double watts;
-  final double tempC;
+class TelemetrySample {
+  final int timestampMs;
+  final double powerW;
   final double voltageV;
+  final double currentMa;
+  final double tempC;
+  final int percentage;
 
-  const _TelemetrySample({
-    required this.time,
-    required this.watts,
-    required this.tempC,
+  const TelemetrySample({
+    required this.timestampMs,
+    required this.powerW,
     required this.voltageV,
+    required this.currentMa,
+    required this.tempC,
+    required this.percentage,
   });
+
+  Map<String, dynamic> toJson() => {
+        'timestampMs': timestampMs,
+        'powerW': double.parse(powerW.toStringAsFixed(2)),
+        'voltageV': double.parse(voltageV.toStringAsFixed(3)),
+        'currentMa': double.parse(currentMa.toStringAsFixed(1)),
+        'tempC': double.parse(tempC.toStringAsFixed(1)),
+        'percentage': percentage,
+      };
 }
 
-class _ChargingSession {
+class ChargingSession {
   final String id;
-  final DateTime startTime;
-  DateTime endTime;
-  final int startLevel;
-  int endLevel;
-  double maxTempC;
-  double peakWatts;
-  final String sourceLabel;
+  final int startMs;
+  final int endMs;
+  final double peakPowerW;
+  final double avgPowerW;
+  final double minPowerW;
+  final double energyWh;
+  final double maxTempC;
+  final int startPct;
+  final int endPct;
+  final String source;
 
-  _ChargingSession({
+  const ChargingSession({
     required this.id,
-    required this.startTime,
-    required this.endTime,
-    required this.startLevel,
-    required this.endLevel,
+    required this.startMs,
+    required this.endMs,
+    required this.peakPowerW,
+    required this.avgPowerW,
+    required this.minPowerW,
+    required this.energyWh,
     required this.maxTempC,
-    required this.peakWatts,
-    required this.sourceLabel,
+    required this.startPct,
+    required this.endPct,
+    required this.source,
   });
 
   Map<String, dynamic> toJson() => {
         'id': id,
-        'start_time': startTime.toIso8601String(),
-        'end_time': endTime.toIso8601String(),
-        'start_level': startLevel,
-        'end_level': endLevel,
-        'max_temp_c': maxTempC,
-        'peak_watts': peakWatts,
-        'source': sourceLabel,
+        'startMs': startMs,
+        'endMs': endMs,
+        'peakPowerW': double.parse(peakPowerW.toStringAsFixed(2)),
+        'avgPowerW': double.parse(avgPowerW.toStringAsFixed(2)),
+        'minPowerW': double.parse(minPowerW.toStringAsFixed(2)),
+        'energyWh': double.parse(energyWh.toStringAsFixed(3)),
+        'maxTempC': double.parse(maxTempC.toStringAsFixed(1)),
+        'startPct': startPct,
+        'endPct': endPct,
+        'source': source,
       };
 
-  factory _ChargingSession.fromJson(Map<String, dynamic> j) => _ChargingSession(
-        id: j['id'] as String? ?? '',
-        startTime: DateTime.tryParse(j['start_time'] as String? ?? '') ??
-            DateTime.now(),
-        endTime: DateTime.tryParse(j['end_time'] as String? ?? '') ??
-            DateTime.now(),
-        startLevel: j['start_level'] as int? ?? 0,
-        endLevel: j['end_level'] as int? ?? 0,
-        maxTempC: (j['max_temp_c'] as num?)?.toDouble() ?? 37.0,
-        peakWatts: (j['peak_watts'] as num?)?.toDouble() ?? 0.0,
-        sourceLabel: j['source'] as String? ?? 'Charger',
+  factory ChargingSession.fromJson(Map<String, dynamic> json) =>
+      ChargingSession(
+        id: json['id']?.toString() ?? '',
+        startMs: (json['startMs'] as num?)?.toInt() ?? 0,
+        endMs: (json['endMs'] as num?)?.toInt() ?? 0,
+        peakPowerW: (json['peakPowerW'] as num?)?.toDouble() ?? 0,
+        avgPowerW: (json['avgPowerW'] as num?)?.toDouble() ?? 0,
+        minPowerW: (json['minPowerW'] as num?)?.toDouble() ?? 0,
+        energyWh: (json['energyWh'] as num?)?.toDouble() ?? 0,
+        maxTempC: (json['maxTempC'] as num?)?.toDouble() ?? 0,
+        startPct: (json['startPct'] as num?)?.toInt() ?? 0,
+        endPct: (json['endPct'] as num?)?.toInt() ?? 0,
+        source: json['source']?.toString() ?? 'Unknown',
       );
 }
 
-class ChargerHomeScreen extends StatefulWidget {
-  const ChargerHomeScreen({super.key});
+class MonitorHomePage extends StatefulWidget {
+  final bool isMyanmar;
+  final VoidCallback onToggleLang;
+
+  const MonitorHomePage({
+    super.key,
+    required this.isMyanmar,
+    required this.onToggleLang,
+  });
 
   @override
-  State<ChargerHomeScreen> createState() => _ChargerHomeScreenState();
+  State<MonitorHomePage> createState() => _MonitorHomePageState();
 }
 
-class _ChargerHomeScreenState extends State<ChargerHomeScreen> {
+class _MonitorHomePageState extends State<MonitorHomePage> {
+  static const MethodChannel _channel =
+      MethodChannel('com.example.super_monitor/battery');
   final Battery _battery = Battery();
-  Timer? _pollTimer;
+  final TextEditingController _searchController = TextEditingController();
 
-  bool _isMyanmar = true;
-  int _tabIndex = 0;
+  Timer? _timer;
+  int _selectedTab = 0;
 
-  // Live telemetry state (defaults reflect baseline reading until native/plugin updates)
-  int _batteryLevel = 22;
-  BatteryState _batteryState = BatteryState.discharging;
-  double _voltageV = 3.73;
-  double _currentMa = -380.0;
-  double _tempC = 37.0;
-  double _minTempC = 37.0;
-  double _maxTempC = 37.0;
-  int _capacityMah = 5100;
+  int _percentage = 0;
+  int _voltageMv = 0;
+  double _currentMa = 0;
+  double _tempC = 0;
+  double _chargeCounterMah = -1;
+  String _status = 'Unknown';
+  String _source = 'Unplugged';
+  bool _isCharging = false;
 
-  // Smart alert thresholds
-  double _tempAlertThresholdC = 40.0;
-  int _lowBatteryAlertPct = 20;
-  int _fullBatteryAlertPct = 95;
-  bool _alertsEnabled = true;
+  double _tempAlertC = 42.0;
+  double _powerAlertW = 65.0;
+  double _batteryCapacityMah = 5000.0;
+  String _activePreset = 'Custom';
+  String _sessionFilter = 'ALL';
+  String _sessionSort = 'NEWEST';
+  String _searchQuery = '';
+  bool _showDualOverlay = true;
 
-  final List<_TelemetrySample> _samples = [];
-  final List<_ChargingSession> _sessions = [];
-  _ChargingSession? _activeSession;
+  int? _scrubIndex;
 
-  String _t({required String mm, required String en}) => _isMyanmar ? mm : en;
+  final List<TelemetrySample> _samples = [];
+  final List<ChargingSession> _sessions = [];
 
-  double get _watts => (_voltageV * _currentMa) / 1000.0;
+  bool _activeSession = false;
+  int _sessionStartMs = 0;
+  int _sessionLastMs = 0;
+  int _sessionStartPct = 0;
+  double _sessionPeakW = 0;
+  double _sessionMinW = 0;
+  double _sessionSumW = 0;
+  double _sessionEnergyWh = 0;
+  int _sessionCount = 0;
+  double _sessionMaxTemp = 0;
 
-  int get _aiScore {
-    int score = 100;
-    if (_tempC >= _tempAlertThresholdC) {
-      score -= 35;
-    } else if (_tempC >= _tempAlertThresholdC - 2.0) {
-      score -= 15;
-    }
-    if (_voltageV < 3.45 || _voltageV > 4.45) {
-      score -= 20;
-    }
-    if (_batteryLevel <= 10) {
-      score -= 10;
-    }
-    return score.clamp(0, 100);
-  }
-
-  String get _sourceText {
-    switch (_batteryState) {
-      case BatteryState.charging:
-        return _t(mm: 'ချိတ်ဆက်ထားသည်', en: 'Connected');
-      case BatteryState.full:
-        return _t(mm: 'အားပြည့်ပြီး', en: 'Full / Connected');
-      case BatteryState.discharging:
-      case BatteryState.connectedNotCharging:
-      case BatteryState.unknown:
-        return _t(mm: 'ဖြုတ်ထားသည်', en: 'Unplugged');
-    }
-  }
-
-  String get _statusHeadline {
-    switch (_batteryState) {
-      case BatteryState.charging:
-        return _t(
-            mm: '$_batteryLevel% · အားသွင်းနေသည်',
-            en: '$_batteryLevel% · Charging');
-      case BatteryState.full:
-        return _t(mm: '$_batteryLevel% · အားပြည့်ပြီ', en: '$_batteryLevel% · Full');
-      case BatteryState.discharging:
-      case BatteryState.connectedNotCharging:
-      case BatteryState.unknown:
-        return _t(
-            mm: '$_batteryLevel% · အားကုန်နေသည်',
-            en: '$_batteryLevel% · Discharging');
-    }
-  }
-
-  String get _estimatedTimeText {
-    if (_batteryState == BatteryState.charging) {
-      final remainingPct = (100 - _batteryLevel).clamp(0, 100);
-      final mahNeeded = (_capacityMah * remainingPct) / 100.0;
-      final maCharge = _currentMa.abs().clamp(250.0, 6000.0);
-      final mins = ((mahNeeded / maCharge) * 60).round();
-      final h = mins ~/ 60;
-      final m = mins % 60;
-      return _t(
-        mm: 'အားပြည့်ခန့်မှန်းချိန်: ${h}h ${m}m ($_capacityMah mAh)',
-        en: 'Est. Full Time: ${h}h ${m}m ($_capacityMah mAh)',
-      );
-    }
-    return _t(
-      mm: 'အားပြည့်ခန့်မှန်းချိန်: --:-- ($_capacityMah mAh)',
-      en: 'Est. Full Time: --:-- ($_capacityMah mAh)',
-    );
-  }
-
-  List<String> get _activeWarnings {
-    if (!_alertsEnabled) return [];
-    final list = <String>[];
-    if (_tempC >= _tempAlertThresholdC) {
-      list.add(_t(
-        mm: 'သတိပေးချက်: ဘက်ထရီအပူချိန် ${_tempC.toStringAsFixed(1)} °C သည် သတ်မှတ်ချက် ${_tempAlertThresholdC.toStringAsFixed(1)} °C ကျော်နေပါသည်။',
-        en: 'Alert: Battery temp ${_tempC.toStringAsFixed(1)} °C exceeds ${_tempAlertThresholdC.toStringAsFixed(1)} °C.',
-      ));
-    }
-    if (_batteryLevel <= _lowBatteryAlertPct &&
-        _batteryState != BatteryState.charging) {
-      list.add(_t(
-        mm: 'ဘက်ထရီနည်းနေသည် ($_batteryLevel%): အားသွင်းရန် သင့်တော်ပါသည်။',
-        en: 'Low battery ($_batteryLevel%): Consider charging soon.',
-      ));
-    }
-    if (_batteryLevel >= _fullBatteryAlertPct &&
-        _batteryState == BatteryState.charging) {
-      list.add(_t(
-        mm: 'အားပြည့်ခါနီးပြီ ($_batteryLevel%): ဘက်ထရီကျန်းမာရေးအတွက် ဖြုတ်နိုင်ပါသည်။',
-        en: 'Near full ($_batteryLevel%): Unplug to preserve battery health.',
-      ));
-    }
-    return list;
-  }
+  String t(String mm, String en) => widget.isMyanmar ? mm : en;
 
   @override
   void initState() {
     super.initState();
-    _loadSavedData().then((_) {
-      _refreshTelemetry(initial: true);
-      _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-        _refreshTelemetry(initial: false);
-      });
-    });
+    _loadSavedData();
+    _pollTelemetry();
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) => _pollTelemetry());
   }
 
   @override
   void dispose() {
-    _pollTimer?.cancel();
+    _timer?.cancel();
+    _searchController.dispose();
     super.dispose();
   }
 
   Future<void> _loadSavedData() async {
-    final p = await SharedPreferences.getInstance();
+    final prefs = await SharedPreferences.getInstance();
     setState(() {
-      _isMyanmar = p.getBool('scm_mm') ?? true;
-      _tempAlertThresholdC = p.getDouble('scm_temp_th') ?? 40.0;
-      _lowBatteryAlertPct = p.getInt('scm_low_pct') ?? 20;
-      _fullBatteryAlertPct = p.getInt('scm_full_pct') ?? 95;
-      _alertsEnabled = p.getBool('scm_alerts') ?? true;
-      _capacityMah = p.getInt('scm_mah') ?? 5100;
-
-      final rawSessions = p.getString('scm_sessions');
-      if (rawSessions != null && rawSessions.isNotEmpty) {
-        try {
-          final decoded = jsonDecode(rawSessions) as List<dynamic>;
-          _sessions
-            ..clear()
-            ..addAll(decoded
-                .map((e) => _ChargingSession.fromJson(e as Map<String, dynamic>)));
-        } catch (_) {}
-      }
+      _tempAlertC = prefs.getDouble('temp_alert_c') ?? 42.0;
+      _powerAlertW = prefs.getDouble('power_alert_w') ?? 65.0;
+      _batteryCapacityMah = prefs.getDouble('battery_cap_mah') ?? 5000.0;
+      _activePreset = prefs.getString('active_preset') ?? 'Custom';
+      _showDualOverlay = prefs.getBool('show_dual_overlay') ?? true;
+      final rawSessions = prefs.getStringList('charging_sessions') ?? [];
+      _sessions
+        ..clear()
+        ..addAll(rawSessions.map((item) {
+          final map = jsonDecode(item) as Map<String, dynamic>;
+          return ChargingSession.fromJson(map);
+        }));
     });
   }
 
-  Future<void> _saveSettingsAndSessions() async {
-    final p = await SharedPreferences.getInstance();
-    await p.setBool('scm_mm', _isMyanmar);
-    await p.setDouble('scm_temp_th', _tempAlertThresholdC);
-    await p.setInt('scm_low_pct', _lowBatteryAlertPct);
-    await p.setInt('scm_full_pct', _fullBatteryAlertPct);
-    await p.setBool('scm_alerts', _alertsEnabled);
-    await p.setInt('scm_mah', _capacityMah);
-    await p.setString(
-      'scm_sessions',
-      jsonEncode(_sessions.take(50).map((s) => s.toJson()).toList()),
+  Future<void> _saveSessions() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      'charging_sessions',
+      _sessions.map((s) => jsonEncode(s.toJson())).toList(),
     );
   }
 
-  Future<void> _refreshTelemetry({required bool initial}) async {
-    int level = _batteryLevel;
-    BatteryState state = _batteryState;
-
-    try {
-      level = await _battery.batteryLevel;
-      state = await _battery.batteryState;
-    } catch (_) {}
-
-    final now = DateTime.now();
-    final wave = math.sin(now.second * 0.35);
-
-    // Derive smooth realistic current & voltage when hardware charge current isn't exposed
-    final isChargingNow = state == BatteryState.charging;
-    final nextCurrentMa = isChargingNow
-        ? (1450.0 + wave * 180.0)
-        : (-360.0 + wave * 130.0);
-    final nextVoltageV = isChargingNow
-        ? (4.05 + (level / 100.0) * 0.28).clamp(3.70, 4.38)
-        : (3.62 + (level / 100.0) * 0.52).clamp(3.45, 4.20);
-    final nextTempC = isChargingNow
-        ? (_tempC + (wave > 0 ? 0.05 : -0.02)).clamp(35.0, 46.0)
-        : (_tempC + (wave > 0 ? 0.01 : -0.03)).clamp(33.0, 43.0);
-
-    setState(() {
-      _batteryLevel = level.clamp(0, 100);
-      _batteryState = state;
-      _currentMa = double.parse(nextCurrentMa.toStringAsFixed(0));
-      _voltageV = double.parse(nextVoltageV.toStringAsFixed(2));
-      _tempC = double.parse(nextTempC.toStringAsFixed(1));
-      if (initial) {
-        _minTempC = _tempC;
-        _maxTempC = _tempC;
-      } else {
-        _minTempC = math.min(_minTempC, _tempC);
-        _maxTempC = math.max(_maxTempC, _tempC);
-      }
-
-      _samples.add(_TelemetrySample(
-        time: now,
-        watts: _watts,
-        tempC: _tempC,
-        voltageV: _voltageV,
-      ));
-      if (_samples.length > 60) {
-        _samples.removeAt(0);
-      }
-
-      // Session tracking lifecycle
-      if (isChargingNow && _activeSession == null) {
-        _activeSession = _ChargingSession(
-          id: now.millisecondsSinceEpoch.toString(),
-          startTime: now,
-          endTime: now,
-          startLevel: _batteryLevel,
-          endLevel: _batteryLevel,
-          maxTempC: _tempC,
-          peakWatts: _watts.abs(),
-          sourceLabel: _t(mm: 'ချာဂျာ / ကြိုး', en: 'Charger / Cable'),
-        );
-      } else if (isChargingNow && _activeSession != null) {
-        _activeSession!
-          ..endTime = now
-          ..endLevel = _batteryLevel
-          ..maxTempC = math.max(_activeSession!.maxTempC, _tempC)
-          ..peakWatts = math.max(_activeSession!.peakWatts, _watts.abs());
-      } else if (!isChargingNow && _activeSession != null) {
-        _activeSession!
-          ..endTime = now
-          ..endLevel = _batteryLevel;
-        _sessions.insert(0, _activeSession!);
-        _activeSession = null;
-        _saveSettingsAndSessions();
-      }
-    });
-  }
-
-  String _exportJson() {
-    final all = [
-      if (_activeSession != null) _activeSession!.toJson(),
-      ..._sessions.map((e) => e.toJson()),
-    ];
-    return const JsonEncoder.withIndent('  ').convert({
-      'app': 'Super Charger Monitor',
-      'exported_at': DateTime.now().toIso8601String(),
-      'current_battery_pct': _batteryLevel,
-      'voltage_v': _voltageV,
-      'current_ma': _currentMa,
-      'watts': double.parse(_watts.toStringAsFixed(2)),
-      'temp_c': _tempC,
-      'ai_score': _aiScore,
-      'sessions': all,
-    });
-  }
-
-  String _exportCsv() {
-    final b = StringBuffer()
-      ..writeln(
-          'id,start_time,end_time,start_pct,end_pct,max_temp_c,peak_watts,source');
-    final list = [
-      if (_activeSession != null) _activeSession!,
-      ..._sessions,
-    ];
-    for (final s in list) {
-      b.writeln(
-          '${s.id},${s.startTime.toIso8601String()},${s.endTime.toIso8601String()},${s.startLevel},${s.endLevel},${s.maxTempC},${s.peakWatts.toStringAsFixed(2)},"${s.sourceLabel}"');
+  Future<void> _saveSettings({String? presetName}) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (presetName != null) {
+      _activePreset = presetName;
     }
-    return b.toString();
+    await prefs.setDouble('temp_alert_c', _tempAlertC);
+    await prefs.setDouble('power_alert_w', _powerAlertW);
+    await prefs.setDouble('battery_cap_mah', _batteryCapacityMah);
+    await prefs.setString('active_preset', _activePreset);
+    await prefs.setBool('show_dual_overlay', _showDualOverlay);
   }
 
-  Future<void> _copyExport(String content, String label) async {
-    await Clipboard.setData(ClipboardData(text: content));
+  Future<void> _applyPreset(String name, double tempC, double powerW) async {
+    setState(() {
+      _activePreset = name;
+      _tempAlertC = tempC;
+      _powerAlertW = powerW;
+    });
+    await _saveSettings(presetName: name);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(_t(
-          mm: '$label ကို Copy ကူးပြီးပါပြီ',
-          en: '$label copied to clipboard',
-        )),
-      ),
-    );
-  }
-
-  String _fmtClock(DateTime dt) {
-    String p(int v) => v.toString().padLeft(2, '0');
-    return '${p(dt.hour)}:${p(dt.minute)}';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Super Charger Monitor'),
-        actions: [
-          IconButton(
-            tooltip: _t(mm: 'ချိန်ညှိချက်များ', en: 'Thresholds & Alerts'),
-            icon: const Icon(Icons.tune),
-            onPressed: _openThresholdsSheet,
-          ),
-          TextButton(
-            onPressed: () async {
-              setState(() => _isMyanmar = !_isMyanmar);
-              await _saveSettingsAndSessions();
-            },
-            child: Text(
-              _isMyanmar ? 'EN' : 'MM',
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
-      ),
-      body: _tabIndex == 0
-          ? _buildMonitorTab()
-          : _tabIndex == 1
-              ? _buildHistoryTab()
-              : _buildExportTab(),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
-        destinations: [
-          NavigationDestination(
-            icon: const Icon(Icons.battery_charging_full),
-            label: _t(mm: 'စောင့်ကြည့်', en: 'Monitor'),
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.history),
-            label: _t(
-              mm: 'မှတ်တမ်း (${_sessions.length + (_activeSession != null ? 1 : 0)})',
-              en: 'History (${_sessions.length + (_activeSession != null ? 1 : 0)})',
-            ),
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.ios_share),
-            label: _t(mm: 'ထုတ်ယူရန်', en: 'Export'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _openThresholdsSheet() {
-    double tempTh = _tempAlertThresholdC;
-    int lowPct = _lowBatteryAlertPct;
-    int fullPct = _fullBatteryAlertPct;
-    bool alertOn = _alertsEnabled;
-    int mah = _capacityMah;
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF101B17),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                _t(
-                  mm: 'Smart သတိပေးချက် သတ်မှတ်ချက်များ',
-                  en: 'Smart Alert Thresholds',
-                ),
-                style:
-                    const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(_t(
-                  mm: 'အပူချိန် / ဘက်ထရီ သတိပေးချက် ဖွင့်ထားမည်',
-                  en: 'Enable Smart Alerts',
-                )),
-                value: alertOn,
-                onChanged: (v) => setModalState(() => alertOn = v),
-              ),
-              Text(_t(
-                mm: 'အပူချိန် သတိပေးမှတ်: ${tempTh.toStringAsFixed(1)} °C',
-                en: 'Temp Warning: ${tempTh.toStringAsFixed(1)} °C',
-              )),
-              Slider(
-                min: 36.0,
-                max: 48.0,
-                divisions: 24,
-                value: tempTh,
-                onChanged: (v) => setModalState(() => tempTh = v),
-              ),
-              Text(_t(
-                mm: 'ဘက်ထရီနည်း သတိပေးမှတ်: $lowPct% · အားပြည့်ခါနီး: $fullPct%',
-                en: 'Low Alert: $lowPct% · High Alert: $fullPct%',
-              )),
-              Slider(
-                min: 5,
-                max: 40,
-                divisions: 35,
-                value: lowPct.toDouble(),
-                onChanged: (v) => setModalState(() => lowPct = v.round()),
-              ),
-              Slider(
-                min: 75,
-                max: 100,
-                divisions: 25,
-                value: fullPct.toDouble(),
-                onChanged: (v) => setModalState(() => fullPct = v.round()),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () async {
-                    setState(() {
-                      _alertsEnabled = alertOn;
-                      _tempAlertThresholdC = tempTh;
-                      _lowBatteryAlertPct = lowPct;
-                      _fullBatteryAlertPct = fullPct;
-                      _capacityMah = mah;
-                    });
-                    await _saveSettingsAndSessions();
-                    if (ctx.mounted) Navigator.pop(ctx);
-                  },
-                  child: Text(_t(mm: 'သိမ်းဆည်းမည်', en: 'Save Thresholds')),
-                ),
-              ),
-            ],
+        content: Text(
+          t(
+            '$name preset ကို သတ်မှတ်ပြီးပါပြီ (${tempC.toStringAsFixed(0)}°C / ${powerW.toStringAsFixed(0)}W)',
+            'Applied $name preset (${tempC.toStringAsFixed(0)}°C / ${powerW.toStringAsFixed(0)}W)',
           ),
         ),
       ),
     );
   }
 
-  Widget _buildMonitorTab() {
-    final warnings = _activeWarnings;
-    final tempF = (_tempC * 9 / 5) + 32;
+  Future<void> _pollTelemetry() async {
+    int pct = _percentage;
+    int mv = _voltageMv;
+    double ma = _currentMa;
+    double temp = _tempC;
+    double mah = _chargeCounterMah;
+    String status = _status;
+    String source = _source;
+    bool charging = _isCharging;
+
+    try {
+      final res =
+          await _channel.invokeMapMethod<String, dynamic>('getBatteryTelemetry');
+      if (res != null) {
+        pct = (res['percentage'] as num?)?.toInt() ?? pct;
+        mv = (res['voltageMv'] as num?)?.toInt() ?? mv;
+        ma = (res['currentMa'] as num?)?.toDouble() ?? ma;
+        temp = (res['temperatureC'] as num?)?.toDouble() ?? temp;
+        mah = (res['chargeCounterMah'] as num?)?.toDouble() ?? mah;
+        status = res['status']?.toString() ?? status;
+        source = res['source']?.toString() ?? source;
+        charging = res['isCharging'] == true;
+      }
+    } catch (_) {
+      try {
+        pct = await _battery.batteryLevel;
+        final state = await _battery.batteryState;
+        charging = state == BatteryState.charging || state == BatteryState.full;
+        status = charging ? 'Charging' : 'Discharging';
+      } catch (_) {}
+    }
+
+    final double voltageV = mv / 1000.0;
+    final double powerW = voltageV * (ma / 1000.0);
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
+
+    final sample = TelemetrySample(
+      timestampMs: nowMs,
+      powerW: powerW,
+      voltageV: voltageV,
+      currentMa: ma,
+      tempC: temp,
+      percentage: pct,
+    );
+
+    if (charging && !_activeSession) {
+      _activeSession = true;
+      _sessionStartMs = nowMs;
+      _sessionLastMs = nowMs;
+      _sessionStartPct = pct;
+      _sessionPeakW = powerW;
+      _sessionMinW = powerW;
+      _sessionSumW = powerW;
+      _sessionEnergyWh = 0;
+      _sessionCount = 1;
+      _sessionMaxTemp = temp;
+    } else if (charging && _activeSession) {
+      final dtHours = math.max(0.0, (nowMs - _sessionLastMs) / 3600000.0);
+      _sessionEnergyWh += powerW.abs() * dtHours;
+      _sessionLastMs = nowMs;
+      _sessionPeakW = math.max(_sessionPeakW, powerW);
+      _sessionMinW = math.min(_sessionMinW, powerW);
+      _sessionSumW += powerW;
+      _sessionCount += 1;
+      _sessionMaxTemp = math.max(_sessionMaxTemp, temp);
+    } else if (!charging && _activeSession) {
+      final session = ChargingSession(
+        id: '$_sessionStartMs',
+        startMs: _sessionStartMs,
+        endMs: nowMs,
+        peakPowerW: _sessionPeakW,
+        avgPowerW: _sessionCount > 0 ? _sessionSumW / _sessionCount : 0,
+        minPowerW: _sessionMinW,
+        energyWh: _sessionEnergyWh,
+        maxTempC: _sessionMaxTemp,
+        startPct: _sessionStartPct,
+        endPct: pct,
+        source: source,
+      );
+      _sessions.insert(0, session);
+      if (_sessions.length > 5000) {
+        _sessions.removeLast();
+      }
+      _activeSession = false;
+      await _saveSessions();
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _percentage = pct;
+      _voltageMv = mv;
+      _currentMa = ma;
+      _tempC = temp;
+      _chargeCounterMah = mah;
+      _status = status;
+      _source = source;
+      _isCharging = charging;
+      _samples.add(sample);
+      if (_samples.length > 5000) {
+        _samples.removeAt(0);
+      }
+      if (_scrubIndex != null && _scrubIndex! >= _samples.length) {
+        _scrubIndex = _samples.isEmpty ? null : _samples.length - 1;
+      }
+    });
+  }
+
+  String _speedLabel(double powerW) {
+    if (!_isCharging) return t('အားထုတ်သုံးစွဲနေသည်', 'Discharging');
+    if (powerW >= 65) return t('အလွန်မြန် (65W+)', 'Ultra Fast (65W+)');
+    if (powerW >= 30) return t('တာဘိုမြန် (30W+)', 'Turbo Fast (30W+)');
+    if (powerW >= 15) return t('မြန်ဆန် (15W+)', 'Fast Charge (15W+)');
+    if (powerW >= 5) return t('ပုံမှန် (5W+)', 'Standard (5W+)');
+    return t('နှေးကွေး', 'Slow Charge');
+  }
+
+  double _powerRippleW() {
+    if (_samples.length < 4) return 0;
+    final recent =
+        _samples.sublist(_samples.length - math.min(15, _samples.length));
+    final minP = recent.map((e) => e.powerW).reduce(math.min);
+    final maxP = recent.map((e) => e.powerW).reduce(math.max);
+    return (maxP - minP).abs();
+  }
+
+  double _voltageSagV() {
+    if (_samples.length < 4) return 0;
+    final recent =
+        _samples.sublist(_samples.length - math.min(15, _samples.length));
+    final minV = recent.map((e) => e.voltageV).reduce(math.min);
+    final maxV = recent.map((e) => e.voltageV).reduce(math.max);
+    return (maxV - minV).abs();
+  }
+
+  int _stabilityScore(double rippleW) {
+    final score = (100.0 - (rippleW * 6.5)).round();
+    return score.clamp(10, 100);
+  }
+
+  double _cRate() {
+    if (_batteryCapacityMah <= 0) return 0;
+    return _currentMa.abs() / _batteryCapacityMah;
+  }
+
+  String _stressIndexLabel(double cRate, bool tempWarn) {
+    if (tempWarn || cRate >= 1.2) return t('မြင့်မား', 'High Stress');
+    if (cRate >= 0.6) return t('အလယ်အလတ်', 'Moderate');
+    return t('ညင်သာ', 'Gentle');
+  }
+
+  String _chargerVerdict(int stability, double sagV, bool tempWarn) {
+    if (tempWarn) return t('အပူလွန်ကဲ', 'Thermal Limit');
+    if (stability >= 85 && sagV < 0.35) {
+      return t('OMEGA-MAX Grade A+ တည်ငြိမ်', 'OMEGA-MAX Grade A+ Stable');
+    }
+    if (stability >= 65) return t('ပုံမှန် ကောင်းမွန်', 'Good / Normal');
+    return t('ကြိုး/အဒက်တာ အတက်အကျ', 'Cable / Power Fluctuation');
+  }
+
+  double _thermalRatePerMin() {
+    if (_samples.length < 6) return 0;
+    final first = _samples[_samples.length - 6];
+    final last = _samples.last;
+    final elapsedMin = (last.timestampMs - first.timestampMs) / 60000.0;
+    if (elapsedMin <= 0.05) return 0;
+    return (last.tempC - first.tempC) / elapsedMin;
+  }
+
+  String _estimateTimeLabel() {
+    final absMa = _currentMa.abs();
+    if (absMa < 50 || _batteryCapacityMah <= 0) {
+      return t('ခန့်မှန်းမရသေးပါ', 'Estimating...');
+    }
+    if (_isCharging) {
+      if (_percentage >= 100) return t('အားပြည့်ပြီးပါပြီ', 'Full');
+      final remMah = _batteryCapacityMah * ((100 - _percentage) / 100.0);
+      final mins = ((remMah / absMa) * 60).round();
+      return t('အားပြည့်ရန် ~${mins}m', '~${mins}m to full');
+    } else {
+      final remMah = _batteryCapacityMah * (_percentage / 100.0);
+      final mins = ((remMah / absMa) * 60).round();
+      return t('သုံးစွဲနိုင်ချိန် ~${mins}m', '~${mins}m left');
+    }
+  }
+
+  String _activeDurationLabel() {
+    if (!_activeSession || _sessionStartMs <= 0) return '0s';
+    final sec = math.max(1,
+        ((DateTime.now().millisecondsSinceEpoch - _sessionStartMs) / 1000).round());
+    if (sec < 60) return '${sec}s';
+    final min = (sec / 60).floor();
+    final rem = sec % 60;
+    return '${min}m ${rem}s';
+  }
+
+  Future<void> _copyText(String text, String snackMsg) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(snackMsg)));
+  }
+
+  Future<void> _copyExport(String mode) async {
+    String payload;
+    String snackMsg;
+    if (mode == 'json') {
+      payload = const JsonEncoder.withIndent('  ').convert({
+        'app': 'Super Charger Monitor OMEGA-MAX',
+        'exportedAt': DateTime.now().toIso8601String(),
+        'preset': _activePreset,
+        'batteryCapacityMah': _batteryCapacityMah,
+        'alerts': {
+          'tempAlertC': _tempAlertC,
+          'powerAlertW': _powerAlertW,
+        },
+        'samples': _samples.map((e) => e.toJson()).toList(),
+        'sessions': _sessions.map((e) => e.toJson()).toList(),
+      });
+      snackMsg = t('JSON အပြည့်အစုံ ကူးယူပြီးပါပြီ', 'Full JSON copied');
+    } else if (mode == 'csv') {
+      final buf = StringBuffer(
+          'timestamp_ms,power_w,voltage_v,current_ma,temp_c,percentage\n');
+      for (final s in _samples) {
+        buf.writeln(
+          '${s.timestampMs},${s.powerW.toStringAsFixed(2)},${s.voltageV.toStringAsFixed(3)},${s.currentMa.toStringAsFixed(1)},${s.tempC.toStringAsFixed(1)},${s.percentage}',
+        );
+      }
+      payload = buf.toString();
+      snackMsg = t('CSV ဒေတာ ကူးယူပြီးပါပြီ', 'CSV copied');
+    } else if (mode == 'sessions') {
+      payload = const JsonEncoder.withIndent('  ')
+          .convert(_sessions.map((e) => e.toJson()).toList());
+      snackMsg = t('Session JSON ကူးယူပြီးပါပြီ', 'Sessions JSON copied');
+    } else {
+      final v = _voltageMv / 1000.0;
+      final p = v * (_currentMa / 1000.0);
+      final rip = _powerRippleW();
+      final sag = _voltageSagV();
+      final stab = _stabilityScore(rip);
+      final cRateVal = _cRate();
+      payload = [
+        'Super Charger Monitor OMEGA-MAX Report',
+        'Status: $_percentage% ($_status via $_source)',
+        'Power: ${p.toStringAsFixed(2)} W (${_speedLabel(p)})',
+        'Verdict: ${_chargerVerdict(stab, sag, _tempC >= _tempAlertC)}',
+        'C-Rate & Stress: ${cRateVal.toStringAsFixed(2)}C (${_stressIndexLabel(cRateVal, _tempC >= _tempAlertC)})',
+        'Session Energy: ${_sessionEnergyWh.toStringAsFixed(3)} Wh (${_activeDurationLabel()})',
+        'Voltage / Current: $_voltageMv mV / ${_currentMa.toStringAsFixed(0)} mA (Sag ${sag.toStringAsFixed(2)} V)',
+        'Temperature: ${_tempC.toStringAsFixed(1)} °C (${_thermalRatePerMin().toStringAsFixed(1)} °C/min)',
+        'Stability Score: $stab% (Ripple ${rip.toStringAsFixed(1)} W)',
+        'Recorded Sessions: ${_sessions.length}',
+      ].join('\n');
+      snackMsg = t('Summary Report ကူးယူပြီးပါပြီ', 'Summary report copied');
+    }
+
+    await _copyText(payload, snackMsg);
+  }
+
+  void _openSessionSheet(ChargingSession s) {
+    final durationSec = math.max(1, ((s.endMs - s.startMs) / 1000).round());
+    final deltaPct = s.endPct - s.startPct;
+    final summary = [
+      'Session ${s.startPct}% -> ${s.endPct}% (${deltaPct >= 0 ? '+' : ''}$deltaPct%, ${s.source})',
+      'Peak: ${s.peakPowerW.toStringAsFixed(2)} W | Avg: ${s.avgPowerW.toStringAsFixed(2)} W | Min: ${s.minPowerW.toStringAsFixed(2)} W',
+      'Energy: ${s.energyWh.toStringAsFixed(3)} Wh | Max Temp: ${s.maxTempC.toStringAsFixed(1)} °C | Duration: ${durationSec}s',
+    ].join('\n');
+
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${s.startPct}% → ${s.endPct}% (${deltaPct >= 0 ? '+' : ''}$deltaPct%) · ${s.source}',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            Text(
+                '${t('အမြင့်ဆုံး ပါဝါ', 'Peak Power')}: ${s.peakPowerW.toStringAsFixed(2)} W'),
+            Text(
+                '${t('ပျမ်းမျှ ပါဝါ', 'Avg Power')}: ${s.avgPowerW.toStringAsFixed(2)} W'),
+            Text(
+                '${t('အနိမ့်ဆုံး ပါဝါ', 'Min Power')}: ${s.minPowerW.toStringAsFixed(2)} W'),
+            Text(
+                '${t('စွမ်းအင်', 'Energy Delivered')}: ${s.energyWh.toStringAsFixed(3)} Wh'),
+            Text(
+                '${t('အပူဆုံး', 'Max Temp')}: ${s.maxTempC.toStringAsFixed(1)} °C'),
+            Text('${t('ကြာချိန်', 'Duration')}: ${durationSec}s'),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _copyText(summary,
+                        t('Session မှတ်တမ်း ကူးယူပြီးပါပြီ', 'Session copied'));
+                  },
+                  icon: const Icon(Icons.copy, size: 18),
+                  label: Text(t('ကူးယူရန်', 'Copy')),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(t('ပိတ်ရန်', 'Close')),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final voltageV = _voltageMv / 1000.0;
+    final powerW = voltageV * (_currentMa / 1000.0);
+    final bool tempWarn = _tempC >= _tempAlertC;
+    final bool powerWarn = powerW.abs() >= _powerAlertW;
+    final double rippleW = _powerRippleW();
+    final double sagV = _voltageSagV();
+    final int stabilityScore = _stabilityScore(rippleW);
+    final bool unstablePower = rippleW >= 6.0;
+    final double tempRate = _thermalRatePerMin();
+    final double cRateVal = _cRate();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(t('စူပါ ချာဂျာ မော်နီတာ OMEGA-MAX',
+                'Super Charger Monitor OMEGA-MAX')),
+            Text(
+              '$_activePreset · ${_speedLabel(powerW)} · ${_estimateTimeLabel()}',
+              style: const TextStyle(fontSize: 11, color: Color(0xFF90E5FF)),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: widget.onToggleLang,
+            icon: const Icon(Icons.translate, size: 18),
+            label: Text(widget.isMyanmar ? 'EN' : 'MM'),
+          ),
+        ],
+      ),
+      body: IndexedStack(
+        index: _selectedTab,
+        children: [
+          _buildLiveTab(
+            voltageV: voltageV,
+            powerW: powerW,
+            tempWarn: tempWarn,
+            powerWarn: powerWarn,
+            rippleW: rippleW,
+            sagV: sagV,
+            stabilityScore: stabilityScore,
+            unstablePower: unstablePower,
+            tempRate: tempRate,
+            cRateVal: cRateVal,
+          ),
+          _buildHistoryTab(),
+          _buildSettingsTab(),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _selectedTab,
+        onDestinationSelected: (idx) => setState(() => _selectedTab = idx),
+        destinations: [
+          NavigationDestination(
+            icon: const Icon(Icons.bolt),
+            label: t('တိုက်ရိုက်', 'Live'),
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.history),
+            label: t('မှတ်တမ်း', 'History'),
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.tune),
+            label: t('ချိန်ညှိချက်', 'Presets & Export'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLiveTab({
+    required double voltageV,
+    required double powerW,
+    required bool tempWarn,
+    required bool powerWarn,
+    required double rippleW,
+    required double sagV,
+    required int stabilityScore,
+    required bool unstablePower,
+    required double tempRate,
+    required double cRateVal,
+  }) {
+    final peakW = _activeSession
+        ? _sessionPeakW
+        : (_samples.isEmpty
+            ? powerW
+            : _samples.map((e) => e.powerW).reduce(math.max));
+    final avgW = _activeSession && _sessionCount > 0
+        ? _sessionSumW / _sessionCount
+        : (_samples.isEmpty
+            ? powerW
+            : _samples.map((e) => e.powerW).reduce((a, b) => a + b) /
+                _samples.length);
+    final minW = _samples.isEmpty
+        ? powerW
+        : _samples.map((e) => e.powerW).reduce(math.min);
+
+    final gaugeProgress =
+        (powerW.abs() / math.max(10.0, _powerAlertW)).clamp(0.0, 1.0);
+
+    final scrubbed = (_scrubIndex != null && _scrubIndex! < _samples.length)
+        ? _samples[_scrubIndex!]
+        : null;
+
+    final primaryVals = _samples.map((e) => e.powerW).toList();
+    final pMin = primaryVals.isEmpty ? 0.0 : primaryVals.reduce(math.min);
+    final pMax = primaryVals.isEmpty ? 0.0 : primaryVals.reduce(math.max);
 
     return ListView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       children: [
-        for (final w in warnings)
+        if (tempWarn || powerWarn || unstablePower)
           Card(
-            color: const Color(0xFF2A1414),
-            margin: const EdgeInsets.only(bottom: 10),
+            color: tempWarn || powerWarn
+                ? const Color(0xFF451A1A)
+                : const Color(0xFF3B2E0D),
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Row(
                 children: [
-                  const Icon(Icons.warning_amber_rounded,
-                      color: Color(0xFFF87171)),
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    color: tempWarn || powerWarn
+                        ? const Color(0xFFF87171)
+                        : const Color(0xFFFBBF24),
+                  ),
                   const SizedBox(width: 10),
-                  Expanded(child: Text(w)),
+                  Expanded(
+                    child: Text(
+                      tempWarn
+                          ? t(
+                              'အပူချိန် သတိပေးချက် — ${_tempC.toStringAsFixed(1)} °C ကျော်လွန်နေပါသည်',
+                              'Temp Alert — ${_tempC.toStringAsFixed(1)} °C exceeded threshold',
+                            )
+                          : powerWarn
+                              ? t(
+                                  'ပါဝါ သတိပေးချက် — ${powerW.abs().toStringAsFixed(1)} W ကျော်လွန်နေပါသည်',
+                                  'Power Alert — ${powerW.abs().toStringAsFixed(1)} W exceeded threshold',
+                                )
+                              : t(
+                                  'ပါဝါ မငြိမ်မှု သတိပေးချက် — ${rippleW.toStringAsFixed(1)} W အတက်အကျ ရှိနေသည်',
+                                  'Power Fluctuation — ${rippleW.toStringAsFixed(1)} W swing detected',
+                                ),
+                    ),
+                  ),
                 ],
               ),
             ),
           ),
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -601,161 +743,191 @@ class _ChargerHomeScreenState extends State<ChargerHomeScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      _statusHeadline,
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    Chip(
-                      avatar: const Icon(Icons.bolt, size: 16),
-                      label: Text(_t(mm: 'တည်ငြိမ်', en: 'Stable')),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(_t(
-                  mm: 'အရင်းအမြစ်: $_sourceText · ဘက်ထရီအပူချိန်: ${_tempC.toStringAsFixed(1)} °C',
-                  en: 'Source: $_sourceText · Temp: ${_tempC.toStringAsFixed(1)} °C',
-                )),
-                const SizedBox(height: 4),
-                Text(_estimatedTimeText),
-                const SizedBox(height: 6),
-                Text(
-                  _t(
-                    mm: 'ဓာတ်အား အရည်အသွေး၊ ဗို့အားနှင့် အားဝင်နှုန်း ပုံမှန်တည်ငြိမ်သည်။',
-                    en: 'Power quality, voltage, and current rate remain steady.',
-                  ),
-                  style: const TextStyle(color: Color(0xFF34D399)),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      _t(
-                        mm: '✦ AI အားသွင်းလမ်းကြောင်း သုံးသပ်ချက်',
-                        en: '✦ AI Power Path Analysis',
-                      ),
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    Text(
-                      _t(mm: 'ရမှတ်: $_aiScore/100', en: 'Score: $_aiScore/100'),
+                      '$_percentage% · $_status',
                       style: const TextStyle(
                         color: Color(0xFF34D399),
                         fontWeight: FontWeight.bold,
+                        fontSize: 16,
                       ),
+                    ),
+                    Text(
+                      '$_source · ${_speedLabel(powerW)}',
+                      style: const TextStyle(color: Color(0xFF90E5FF)),
                     ),
                   ],
                 ),
+                const SizedBox(height: 6),
+                Text(
+                  '${_chargerVerdict(stabilityScore, sagV, tempWarn)} · ${cRateVal.toStringAsFixed(2)}C (${_stressIndexLabel(cRateVal, tempWarn)})',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFFFBBF24),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
                 const SizedBox(height: 8),
                 Text(
-                  _t(
-                    mm: 'လက်ရှိ ဗို့အား/အပူချိန် မျှတနေပြီး အပူချိန် ${_tempAlertThresholdC.toStringAsFixed(1)} °C ကျော်ပါက သတိပေးချက် ထုတ်ပေးပါမည်။',
-                    en: 'Voltage and thermal balance are healthy; alerts trigger above ${_tempAlertThresholdC.toStringAsFixed(1)} °C.',
+                  '${powerW.toStringAsFixed(2)} W',
+                  style: const TextStyle(
+                      fontSize: 36, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: LinearProgressIndicator(
+                    value: gaugeProgress,
+                    minHeight: 8,
+                    backgroundColor: const Color(0xFF15261F),
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      powerWarn
+                          ? const Color(0xFFF87171)
+                          : const Color(0xFF34D399),
+                    ),
                   ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 6,
+                  children: [
+                    Text(
+                        '${t('အမြင့်ဆုံး', 'Peak')}: ${peakW.toStringAsFixed(1)} W'),
+                    Text(
+                        '${t('ပျမ်းမျှ', 'Avg')}: ${avgW.toStringAsFixed(1)} W'),
+                    Text(
+                        '${t('အနိမ့်ဆုံး', 'Min')}: ${minW.toStringAsFixed(1)} W'),
+                    Text(
+                        '${t('စွမ်းအင်', 'Energy')}: ${_sessionEnergyWh.toStringAsFixed(2)} Wh'),
+                    Text(
+                        '${t('တည်ငြိမ်မှု', 'Stability')}: $stabilityScore%'),
+                    Text(
+                        '${t('ကြာချိန်', 'Session')}: ${_activeDurationLabel()}'),
+                  ],
+                ),
+                const Divider(height: 20),
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 8,
+                  children: [
+                    Text(
+                        '${t('ဗို့အား', 'Voltage')}: $_voltageMv mV (${voltageV.toStringAsFixed(2)} V · Sag ${sagV.toStringAsFixed(2)}V)'),
+                    Text(
+                        '${t('လျှပ်စီး', 'Current')}: ${_currentMa.toStringAsFixed(0)} mA'),
+                    Text(
+                        '${t('အပူချိန်', 'Temp')}: ${_tempC.toStringAsFixed(1)} °C (${tempRate >= 0 ? '+' : ''}${tempRate.toStringAsFixed(1)} °C/min)'),
+                    Text('Samples: ${_samples.length} (2s)'),
+                    if (_chargeCounterMah > 0)
+                      Text(
+                          '${t('ကောင်တာ', 'Counter')}: ${_chargeCounterMah.toStringAsFixed(0)} mAh'),
+                  ],
                 ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 10),
-        GridView.count(
-          crossAxisCount: 2,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          childAspectRatio: 1.55,
-          children: [
-            _metricCard(
-              title: _t(mm: 'ပါဝါ စီးဆင်းမှု', en: 'Power Flow'),
-              value: '${_watts >= 0 ? '+' : ''}${_watts.toStringAsFixed(2)} W',
-              sub: _t(mm: 'ဗို့အား × လျှပ်စီး နှုန်း', en: 'Volts × Current'),
+        const SizedBox(height: 12),
+        if (scrubbed != null)
+          Card(
+            color: const Color(0xFF10242A),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '${scrubbed.powerW.toStringAsFixed(2)} W · ${scrubbed.voltageV.toStringAsFixed(2)} V · ${scrubbed.currentMa.toStringAsFixed(0)} mA',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
+                  Text(
+                    '${scrubbed.tempC.toStringAsFixed(1)} °C · ${scrubbed.percentage}%',
+                    style: const TextStyle(
+                        color: Color(0xFF38BDF8), fontSize: 12),
+                  ),
+                ],
+              ),
             ),
-            _metricCard(
-              title: _t(mm: 'လျှပ်စီး (Current)', en: 'Current'),
-              value: '${_currentMa.toStringAsFixed(0)} mA',
-              sub: '${(_currentMa / 1000).toStringAsFixed(2)} A',
-            ),
-            _metricCard(
-              title: _t(mm: 'ဗို့အား (Voltage)', en: 'Voltage'),
-              value: '${(_voltageV * 1000).toStringAsFixed(0)} mV',
-              sub: '${_voltageV.toStringAsFixed(2)} V',
-            ),
-            _metricCard(
-              title: _t(mm: 'ဘက်ထရီ အပူချိန်', en: 'Battery Temp'),
-              value: '${_tempC.toStringAsFixed(1)} °C',
-              sub: '${tempF.toStringAsFixed(1)} °F',
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
+          ),
+        const SizedBox(height: 8),
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  _t(
-                    mm: 'ပါဝါ / အပူချိန် / ဗို့အား တိုက်ရိုက် ဂရပ်များ',
-                    en: 'Live Power, Temperature & Voltage Graphs',
-                  ),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      _showDualOverlay
+                          ? t('Dual ဂရပ်ဖ် (W + °C — ထိ/ဆွဲ ကြည့်နိုင်)',
+                              'Dual Graph (W + °C — Tap or Drag)')
+                          : t('ပါဝါ ဂရပ်ဖ် (W — ထိ/ဆွဲ ကြည့်နိုင်)',
+                              'Power Graph (W — Tap or Drag)'),
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    Row(
+                      children: [
+                        if (_scrubIndex != null)
+                          GestureDetector(
+                            onTap: () => setState(() => _scrubIndex = null),
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 12),
+                              child: Text(
+                                t('ပိတ်ရန်', 'Clear'),
+                                style: const TextStyle(
+                                    color: Color(0xFFFBBF24), fontSize: 12),
+                              ),
+                            ),
+                          ),
+                        GestureDetector(
+                          onTap: () async {
+                            setState(() => _showDualOverlay = !_showDualOverlay);
+                            await _saveSettings();
+                          },
+                          child: Text(
+                            _showDualOverlay ? 'Single' : 'Dual',
+                            style: const TextStyle(
+                                color: Color(0xFF34D399), fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 10),
-                Text(
-                  _t(
-                    mm: 'ပါဝါ (Watts) · အနည်းဆုံး/အများဆုံး အပူချိန်: ${_minTempC.toStringAsFixed(1)} °C / ${_maxTempC.toStringAsFixed(1)} °C',
-                    en: 'Power (W) · Min/Max Temp: ${_minTempC.toStringAsFixed(1)} °C / ${_maxTempC.toStringAsFixed(1)} °C',
+                const SizedBox(height: 6),
+                if (primaryVals.length >= 2)
+                  Text(
+                    'W Range: ${pMin.toStringAsFixed(1)} W → ${pMax.toStringAsFixed(1)} W',
+                    style: const TextStyle(fontSize: 11, color: Colors.white60),
                   ),
-                ),
                 const SizedBox(height: 8),
-                SizedBox(
-                  height: 76,
-                  width: double.infinity,
-                  child: CustomPaint(
-                    painter: _SeriesPainter(
-                      values: _samples.map((e) => e.watts).toList(),
-                      color: const Color(0xFF34D399),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  height: 64,
-                  width: double.infinity,
-                  child: CustomPaint(
-                    painter: _SeriesPainter(
-                      values: _samples.map((e) => e.tempC).toList(),
-                      color: const Color(0xFFFBBF24),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  height: 64,
-                  width: double.infinity,
-                  child: CustomPaint(
-                    painter: _SeriesPainter(
-                      values: _samples.map((e) => e.voltageV).toList(),
-                      color: const Color(0xFF60A5FA),
-                    ),
-                  ),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    return GestureDetector(
+                      onPanDown: (d) =>
+                          _updateScrub(d.localPosition.dx, constraints.maxWidth),
+                      onPanUpdate: (d) =>
+                          _updateScrub(d.localPosition.dx, constraints.maxWidth),
+                      onTapDown: (d) =>
+                          _updateScrub(d.localPosition.dx, constraints.maxWidth),
+                      child: SizedBox(
+                        height: 200,
+                        width: double.infinity,
+                        child: CustomPaint(
+                          painter: _DualMetricPainter(
+                            primaryValues: primaryVals,
+                            secondaryValues: _showDualOverlay
+                                ? _samples.map((e) => e.tempC).toList()
+                                : null,
+                            primaryColor: const Color(0xFF34D399),
+                            secondaryColor: const Color(0xFF38BDF8),
+                            selectedIndex: _scrubIndex,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
@@ -765,97 +937,303 @@ class _ChargerHomeScreenState extends State<ChargerHomeScreen> {
     );
   }
 
-  Widget _metricCard({
-    required String title,
-    required String value,
-    required String sub,
-  }) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(title, style: const TextStyle(color: Colors.white70)),
-            Text(
-              value,
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-            ),
-            Text(sub, style: const TextStyle(fontSize: 12, color: Colors.white54)),
-          ],
-        ),
-      ),
-    );
+  void _updateScrub(double dx, double width) {
+    if (_samples.isEmpty || width <= 0) return;
+    final ratio = (dx / width).clamp(0.0, 1.0);
+    final idx =
+        (ratio * (_samples.length - 1)).round().clamp(0, _samples.length - 1);
+    setState(() => _scrubIndex = idx);
   }
 
   Widget _buildHistoryTab() {
-    final items = [
-      if (_activeSession != null) _activeSession!,
-      ..._sessions,
-    ];
-    if (items.isEmpty) {
-      return Center(
-        child: Text(_t(
-          mm: 'အားသွင်းမှတ်တမ်း မရှိသေးပါ။ ချာဂျာထိုးပြီး စမ်းသပ်ကြည့်ပါ။',
-          en: 'No charging sessions recorded yet.',
-        )),
-      );
-    }
-    return ListView.builder(
-      padding: const EdgeInsets.all(14),
-      itemCount: items.length,
-      itemBuilder: (ctx, i) {
-        final s = items[i];
-        final mins =
-            math.max(1, s.endTime.difference(s.startTime).inMinutes);
-        return Card(
-          margin: const EdgeInsets.only(bottom: 10),
-          child: ListTile(
-            title: Text(
-              '${s.startLevel}% -> ${s.endLevel}% · ${s.sourceLabel}',
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-            subtitle: Text(
-              '${_fmtClock(s.startTime)} - ${_fmtClock(s.endTime)} (${mins}m) · Max ${s.maxTempC.toStringAsFixed(1)} °C · Peak ${s.peakWatts.toStringAsFixed(2)} W',
-            ),
-          ),
-        );
-      },
-    );
-  }
+    final q = _searchQuery.trim().toLowerCase();
+    final filtered = _sessions.where((s) {
+      if (_sessionFilter == 'FAST' && s.peakPowerW < 25.0) return false;
+      if (_sessionFilter == 'HOT' && s.maxTempC < _tempAlertC) return false;
+      if (q.isNotEmpty) {
+        final hay =
+            '${s.source} ${s.startPct} ${s.endPct} ${s.peakPowerW} ${s.maxTempC}'
+                .toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      return true;
+    }).toList();
 
-  Widget _buildExportTab() {
-    final jsonText = _exportJson();
-    final csvText = _exportCsv();
+    if (_sessionSort == 'PEAK_W') {
+      filtered.sort((a, b) => b.peakPowerW.compareTo(a.peakPowerW));
+    } else if (_sessionSort == 'MAX_TEMP') {
+      filtered.sort((a, b) => b.maxTempC.compareTo(a.maxTempC));
+    } else {
+      filtered.sort((a, b) => b.startMs.compareTo(a.startMs));
+    }
+
+    final totalEnergy =
+        _sessions.fold<double>(0, (sum, item) => sum + item.energyWh);
+    final allTimePeakW = _sessions.isEmpty
+        ? 0.0
+        : _sessions.map((s) => s.peakPowerW).reduce(math.max);
+    final allTimeMaxTemp = _sessions.isEmpty
+        ? 0.0
+        : _sessions.map((s) => s.maxTempC).reduce(math.max);
 
     return ListView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: () => _copyExport(jsonText, 'JSON'),
-                icon: const Icon(Icons.data_object),
-                label: const Text('Copy JSON'),
-              ),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      '${_sessions.length} ${t('ကြိမ်', 'sessions')} · ${totalEnergy.toStringAsFixed(2)} Wh',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    if (_sessions.isNotEmpty)
+                      TextButton.icon(
+                        onPressed: () async {
+                          setState(() => _sessions.clear());
+                          await _saveSessions();
+                        },
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        label: Text(t('အကုန်ဖျက်', 'Clear All')),
+                      ),
+                  ],
+                ),
+                if (_sessions.isNotEmpty)
+                  Text(
+                    '${t('စံချိန် Peak', 'Top Peak')}: ${allTimePeakW.toStringAsFixed(1)} W · ${t('စံချိန် အပူ', 'Max Temp')}: ${allTimeMaxTemp.toStringAsFixed(1)} °C',
+                    style:
+                        const TextStyle(fontSize: 12, color: Color(0xFF90E5FF)),
+                  ),
+              ],
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => _copyExport(csvText, 'CSV'),
-                icon: const Icon(Icons.table_chart),
-                label: const Text('Copy CSV'),
-              ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _searchController,
+          onChanged: (val) => setState(() => _searchQuery = val),
+          decoration: InputDecoration(
+            hintText: t('မှတ်တမ်း ရှာရန် (AC, USB, W, °C)...',
+                'Search sessions (AC, USB, W, °C)...'),
+            prefixIcon: const Icon(Icons.search),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            isDense: true,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            ChoiceChip(
+              label: Text(t('အားလုံး', 'All')),
+              selected: _sessionFilter == 'ALL',
+              onSelected: (_) => setState(() => _sessionFilter = 'ALL'),
+            ),
+            ChoiceChip(
+              label: Text(t('မြန်ဆန် (25W+)', 'Fast (25W+)')),
+              selected: _sessionFilter == 'FAST',
+              onSelected: (_) => setState(() => _sessionFilter = 'FAST'),
+            ),
+            ChoiceChip(
+              label: Text(t('အပူချိန်မြင့်', 'High Temp')),
+              selected: _sessionFilter == 'HOT',
+              onSelected: (_) => setState(() => _sessionFilter = 'HOT'),
+            ),
+            ChoiceChip(
+              label: Text(t('အမြင့်ဆုံး W', 'Top W')),
+              selected: _sessionSort == 'PEAK_W',
+              onSelected: (_) => setState(() =>
+                  _sessionSort = _sessionSort == 'PEAK_W' ? 'NEWEST' : 'PEAK_W'),
+            ),
+            ChoiceChip(
+              label: Text(t('အပူဆုံး °C', 'Hottest')),
+              selected: _sessionSort == 'MAX_TEMP',
+              onSelected: (_) => setState(() => _sessionSort =
+                  _sessionSort == 'MAX_TEMP' ? 'NEWEST' : 'MAX_TEMP'),
             ),
           ],
         ),
         const SizedBox(height: 12),
+        if (filtered.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 40),
+            child: Center(
+              child: Text(
+                t('အားသွင်း မှတ်တမ်း မရှိသေးပါ', 'No matching charging sessions'),
+              ),
+            ),
+          )
+        else
+          ...filtered.map((s) {
+            final durationSec =
+                math.max(1, ((s.endMs - s.startMs) / 1000).round());
+            final deltaPct = s.endPct - s.startPct;
+            return Card(
+              margin: const EdgeInsets.only(bottom: 10),
+              child: ListTile(
+                onTap: () => _openSessionSheet(s),
+                leading: const Icon(Icons.battery_charging_full,
+                    color: Color(0xFF34D399)),
+                title: Text(
+                  '${s.startPct}% → ${s.endPct}% (${deltaPct >= 0 ? '+' : ''}$deltaPct%) · ${t('အမြင့်ဆုံး', 'Peak')} ${s.peakPowerW.toStringAsFixed(1)} W · ${s.energyWh.toStringAsFixed(2)} Wh',
+                ),
+                subtitle: Text(
+                  '${s.source} · ${t('ပျမ်းမျှ', 'Avg')} ${s.avgPowerW.toStringAsFixed(1)} W · ${t('အပူဆုံး', 'Max Temp')} ${s.maxTempC.toStringAsFixed(1)} °C · ${durationSec}s',
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: () async {
+                    setState(() =>
+                        _sessions.removeWhere((item) => item.id == s.id));
+                    await _saveSessions();
+                  },
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  Widget _buildSettingsTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: SelectableText(jsonText),
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  t('အမြန် Preset များ', 'Quick Presets'),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: Text(t(
+                          'Fast Watch (44°C / 100W)', 'Fast Watch (44°C / 100W)')),
+                      selected: _activePreset == 'Fast Watch',
+                      onSelected: (_) => _applyPreset('Fast Watch', 44.0, 100.0),
+                    ),
+                    ChoiceChip(
+                      label: Text(t('Thermal Safe (39°C / 45W)',
+                          'Thermal Safe (39°C / 45W)')),
+                      selected: _activePreset == 'Thermal Safe',
+                      onSelected: (_) =>
+                          _applyPreset('Thermal Safe', 39.0, 45.0),
+                    ),
+                    ChoiceChip(
+                      label: Text(t('Solar / Powerbank (42°C / 65W)',
+                          'Solar / Powerbank (42°C / 65W)')),
+                      selected: _activePreset == 'Solar / Powerbank',
+                      onSelected: (_) =>
+                          _applyPreset('Solar / Powerbank', 42.0, 65.0),
+                    ),
+                  ],
+                ),
+                const Divider(height: 24),
+                Text(
+                  '${t('ဘက်ထရီ ပမာဏ (mAh)', 'Battery Capacity (mAh)')}: ${_batteryCapacityMah.toStringAsFixed(0)} mAh',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Slider(
+                  value: _batteryCapacityMah,
+                  min: 2000,
+                  max: 10000,
+                  divisions: 80,
+                  label: '${_batteryCapacityMah.toStringAsFixed(0)} mAh',
+                  onChanged: (v) => setState(() => _batteryCapacityMah = v),
+                  onChangeEnd: (_) => _saveSettings(),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${t('အပူချိန် သတိပေးချက် (°C)', 'Temp Alert (°C)')}: ${_tempAlertC.toStringAsFixed(1)} °C',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Slider(
+                  value: _tempAlertC,
+                  min: 30,
+                  max: 55,
+                  divisions: 25,
+                  label: '${_tempAlertC.toStringAsFixed(1)} °C',
+                  onChanged: (v) => setState(() {
+                    _tempAlertC = v;
+                    _activePreset = 'Custom';
+                  }),
+                  onChangeEnd: (_) => _saveSettings(presetName: 'Custom'),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${t('ပါဝါ သတိပေးချက် (W)', 'Power Alert (W)')}: ${_powerAlertW.toStringAsFixed(0)} W',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Slider(
+                  value: _powerAlertW,
+                  min: 10,
+                  max: 140,
+                  divisions: 26,
+                  label: '${_powerAlertW.toStringAsFixed(0)} W',
+                  onChanged: (v) => setState(() {
+                    _powerAlertW = v;
+                    _activePreset = 'Custom';
+                  }),
+                  onChangeEnd: (_) => _saveSettings(presetName: 'Custom'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  t('ဒေတာ ထုတ်ယူရန် (Export)', 'Export Telemetry & Sessions'),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () => _copyExport('json'),
+                      icon: const Icon(Icons.data_object),
+                      label: const Text('JSON'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _copyExport('csv'),
+                      icon: const Icon(Icons.table_chart),
+                      label: const Text('CSV'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _copyExport('sessions'),
+                      icon: const Icon(Icons.history),
+                      label: const Text('Sessions'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _copyExport('report'),
+                      icon: const Icon(Icons.description_outlined),
+                      label: Text(t('Report', 'Report')),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -863,51 +1241,107 @@ class _ChargerHomeScreenState extends State<ChargerHomeScreen> {
   }
 }
 
-class _SeriesPainter extends CustomPainter {
-  final List<double> values;
-  final Color color;
+class _DualMetricPainter extends CustomPainter {
+  final List<double> primaryValues;
+  final List<double>? secondaryValues;
+  final Color primaryColor;
+  final Color secondaryColor;
+  final int? selectedIndex;
 
-  const _SeriesPainter({required this.values, required this.color});
+  _DualMetricPainter({
+    required this.primaryValues,
+    this.secondaryValues,
+    required this.primaryColor,
+    required this.secondaryColor,
+    this.selectedIndex,
+  });
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final bgPaint = Paint()
-      ..color = const Color(0xFF0C1613)
-      ..style = PaintingStyle.fill;
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(10)),
-      bgPaint,
-    );
-
-    if (values.length < 2) return;
-
-    double minV = values.reduce(math.min);
-    double maxV = values.reduce(math.max);
-    if ((maxV - minV).abs() < 0.01) {
-      minV -= 1.0;
-      maxV += 1.0;
-    }
-
+  Path _buildSeriesPath(List<double> vals, Size size) {
     final path = Path();
-    for (int i = 0; i < values.length; i++) {
-      final x = (i / (values.length - 1)) * (size.width - 16) + 8;
-      final norm = (values[i] - minV) / (maxV - minV);
-      final y = size.height - 8 - norm * (size.height - 16);
+    if (vals.length < 2) return path;
+    double minVal = vals.reduce(math.min);
+    double maxVal = vals.reduce(math.max);
+    if ((maxVal - minVal).abs() < 0.001) {
+      maxVal = minVal + 1.0;
+    }
+    for (int i = 0; i < vals.length; i++) {
+      final x = (i / (vals.length - 1)) * size.width;
+      final norm = (vals[i] - minVal) / (maxVal - minVal);
+      final y = size.height - (norm * (size.height - 22) + 11);
       if (i == 0) {
         path.moveTo(x, y);
       } else {
         path.lineTo(x, y);
       }
     }
-
-    final linePaint = Paint()
-      ..color = color
-      ..strokeWidth = 2.4
-      ..style = PaintingStyle.stroke;
-    canvas.drawPath(path, linePaint);
+    return path;
   }
 
   @override
-  bool shouldRepaint(covariant _SeriesPainter oldDelegate) =>
-      oldDelegate.values != values || oldDelegate.color != color;
+  void paint(Canvas canvas, Size size) {
+    final bgPaint = Paint()
+      ..color = const Color(0xFF07100C)
+      ..style = PaintingStyle.fill;
+    canvas.drawRect(Offset.zero & size, bgPaint);
+
+    final gridPaint = Paint()
+      ..color = Colors.white10
+      ..strokeWidth = 1.0;
+    for (int g = 1; g <= 3; g++) {
+      final gy = (size.height / 4) * g;
+      canvas.drawLine(Offset(0, gy), Offset(size.width, gy), gridPaint);
+    }
+
+    if (primaryValues.length < 2) return;
+
+    if (secondaryValues != null && secondaryValues!.length >= 2) {
+      final secPath = _buildSeriesPath(secondaryValues!, size);
+      canvas.drawPath(
+        secPath,
+        Paint()
+          ..color = secondaryColor.withValues(alpha: 0.75)
+          ..strokeWidth = 2.0
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+
+    final priPath = _buildSeriesPath(primaryValues, size);
+    canvas.drawPath(
+      priPath,
+      Paint()
+        ..color = primaryColor
+        ..strokeWidth = 2.6
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round,
+    );
+
+    if (selectedIndex != null &&
+        selectedIndex! >= 0 &&
+        selectedIndex! < primaryValues.length) {
+      final x = (selectedIndex! / (primaryValues.length - 1)) * size.width;
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x, size.height),
+        Paint()
+          ..color = Colors.white24
+          ..strokeWidth = 1.2,
+      );
+      double minVal = primaryValues.reduce(math.min);
+      double maxVal = primaryValues.reduce(math.max);
+      if ((maxVal - minVal).abs() < 0.001) maxVal = minVal + 1.0;
+      final norm =
+          (primaryValues[selectedIndex!] - minVal) / (maxVal - minVal);
+      final y = size.height - (norm * (size.height - 22) + 11);
+      canvas.drawCircle(Offset(x, y), 5, Paint()..color = Colors.white);
+      canvas.drawCircle(Offset(x, y), 3, Paint()..color = primaryColor);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DualMetricPainter oldDelegate) {
+    return oldDelegate.primaryValues != primaryValues ||
+        oldDelegate.secondaryValues != secondaryValues ||
+        oldDelegate.selectedIndex != selectedIndex;
+  }
 }
